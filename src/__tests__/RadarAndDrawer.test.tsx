@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { DetailDrawer } from "../components/DetailDrawer";
@@ -78,8 +78,9 @@ describe("RadarView & DetailDrawer", () => {
       />
     );
 
-    expect(screen.getByText("Vector DB Practical")).toBeInTheDocument();
-    expect(screen.getByText("HNSW Deep Dive")).toBeInTheDocument();
+    const listbox = screen.getByRole("listbox");
+    expect(within(listbox).getByText("Vector DB Practical")).toBeInTheDocument();
+    expect(within(listbox).getByText("HNSW Deep Dive")).toBeInTheDocument();
 
     // Expand discarded section
     await user.click(screen.getByRole("button", { name: /descartados pelo filtro \(1\)/i }));
@@ -280,5 +281,56 @@ describe("RadarView & DetailDrawer", () => {
 
     await user.click(screen.getByRole("dialog"));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("supports fzf keyboard navigation (j/k, space compare, s save, x open Raio-X)", async () => {
+    const c1 = makeCard("1", "First Course", 94);
+    const c2 = makeCard("2", "Second Guide", 89);
+    const onOpenCard = vi.fn();
+    const onSaveCard = vi.fn();
+
+    render(
+      <RadarView
+        loading={false}
+        events={[]}
+        response={{
+          query: "python",
+          expandedQueries: ["python"],
+          approved: [c1, c2],
+          discarded: [],
+          warnings: [],
+          elapsedMs: 500,
+        }}
+        error={null}
+        savedUrls={new Set()}
+        onSearch={vi.fn()}
+        onInspectUrl={vi.fn()}
+        onOpenCard={onOpenCard}
+        onSaveCard={onSaveCard}
+        onCompareWithAi={vi.fn()}
+        onOpenExternal={vi.fn()}
+      />
+    );
+
+    const options = screen.getAllByRole("option");
+    expect(options[0]).toHaveAttribute("aria-selected", "true");
+
+    // j moves to item 2
+    fireEvent.keyDown(window, { key: "j" });
+    expect(options[1]).toHaveAttribute("aria-selected", "true");
+
+    // space marks item 2 for comparison
+    fireEvent.keyDown(window, { key: " " });
+    const checkboxes = screen.getAllByRole("checkbox", { name: /comparar/i });
+    expect(checkboxes[1]).toHaveAttribute("aria-checked", "true");
+
+    // s saves selected item 2
+    fireEvent.keyDown(window, { key: "s" });
+    expect(onSaveCard).toHaveBeenCalledWith(c2);
+
+    // k moves back to item 1, x opens Raio-X for item 1
+    fireEvent.keyDown(window, { key: "k" });
+    fireEvent.keyDown(window, { key: "x" });
+    expect(onOpenCard).toHaveBeenCalledWith(c1);
   });
 });

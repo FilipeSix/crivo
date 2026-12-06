@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import App from "../App";
@@ -112,13 +112,15 @@ describe("EstanteView & App", () => {
       />
     );
 
-    expect(screen.getByText("The Rust Book")).toBeInTheDocument();
-    expect(screen.getByText("PostgreSQL Indexes")).toBeInTheDocument();
+    const listbox = screen.getByRole("listbox");
+    expect(within(listbox).getByText("The Rust Book")).toBeInTheDocument();
+    expect(within(listbox).getByText("PostgreSQL Indexes")).toBeInTheDocument();
     expect(screen.getByText("1/1")).toBeInTheDocument();
 
     // Filter by status Concluído
     await user.click(screen.getByRole("button", { name: /^concluído$/i }));
-    expect(screen.getByText("The Rust Book")).toBeInTheDocument();
+    const filteredListbox = screen.getByRole("listbox");
+    expect(within(filteredListbox).getByText("The Rust Book")).toBeInTheDocument();
     expect(screen.queryByText("PostgreSQL Indexes")).not.toBeInTheDocument();
   });
 

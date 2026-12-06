@@ -260,6 +260,7 @@ export default function App() {
               response={response}
               error={error}
               savedUrls={savedUrls}
+              drawerOpen={Boolean(drawerCard || (compareCards?.length ?? 0) >= 2)}
               searchInputRef={searchInputRef}
               onSearch={handleSearch}
               onInspectUrl={handleInspectUrl}
@@ -280,6 +281,7 @@ export default function App() {
             <EstanteView
               items={shelfItems}
               collections={collections}
+              drawerOpen={Boolean(drawerCard || (compareCards?.length ?? 0) >= 2)}
               onOpenItem={(item) => {
                 setCompareCards(undefined);
                 setDrawerGoal(`Estudar material salvo em #${item.collection}`);

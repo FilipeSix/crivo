@@ -98,12 +98,17 @@ export function Sidebar({
       </div>
 
       {/* Plain Text Footer Shortcuts */}
-      <div className="px-3.5 py-3 border-t border-[var(--line)] text-[11px] text-[var(--dim)] leading-relaxed">
+      <div className="px-3.5 py-3 border-t border-[var(--line)] text-[11px] text-[var(--dim)] leading-relaxed space-y-0.5">
         <div>
           <span className="text-[var(--fg)]">/</span> buscar{"  "}
           <span className="text-[var(--fg)]">1 2</span> abas
         </div>
         <div>
+          <span className="text-[var(--fg)]">j k</span> mover{"  "}
+          <span className="text-[var(--fg)]">x</span> raio-x
+        </div>
+        <div>
+          <span className="text-[var(--fg)]">s</span> estante{"  "}
           <span className="text-[var(--fg)]">esc</span> fechar
         </div>
       </div>
