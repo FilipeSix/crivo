@@ -1,0 +1,99 @@
+export type MaterialFormat = "video" | "pdf" | "guide" | "course";
+export type LanguageFilter = "both" | "pt" | "en";
+export type DifficultyLevel = "any" | "beginner" | "intermediate" | "advanced";
+export type ShelfStatus = "toStudy" | "studying" | "done";
+export type TelemetryStatus = "scan" | "fetch" | "parse" | "ok" | "warn" | "skip";
+
+export interface SearchRequest {
+  query: string;
+  mustHave: string | null;
+  formats: MaterialFormat[];
+  language: LanguageFilter;
+  level: DifficultyLevel;
+}
+
+export interface MatchedExcerpt {
+  concept: string;
+  text: string;
+  timestamp: string | null;
+}
+
+export interface ScoreBreakdown {
+  coverage: number | null;
+  density: number;
+  trust: number;
+  studyFit: number;
+  querylessMode: boolean;
+}
+
+export interface MaterialCard {
+  id: string;
+  url: string;
+  title: string;
+  format: MaterialFormat;
+  language: string;
+  sourceLabel: string;
+  authorOrChannel: string | null;
+  publishedYear: number | null;
+  estimatedLabel: string;
+  isFree: boolean;
+  score: number;
+  breakdown: ScoreBreakdown;
+  delivers: string[];
+  warnings: string[];
+  whyPassed: string[];
+  excerpts: MatchedExcerpt[];
+  extractedTextPreview: string;
+}
+
+export interface DiscardedMaterial {
+  url: string;
+  title: string;
+  format: MaterialFormat;
+  sourceLabel: string;
+  score: number;
+  reason: string;
+}
+
+export interface SearchResponse {
+  query: string;
+  expandedQueries: string[];
+  approved: MaterialCard[];
+  discarded: DiscardedMaterial[];
+  warnings: string[];
+  elapsedMs: number;
+}
+
+export interface TelemetryEvent {
+  sourceId: string;
+  status: TelemetryStatus;
+  message: string;
+  progress: number;
+  timestampMs: number;
+}
+
+export interface ShelfItem {
+  id: string;
+  url: string;
+  collection: string;
+  status: ShelfStatus;
+  notes: string;
+  aiVerdict: string | null;
+  card: MaterialCard;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CollectionSummary {
+  name: string;
+  total: number;
+  done: number;
+  studying: number;
+}
+
+export interface AiPromptBundle {
+  prompt: string;
+  charCount: number;
+  itemCount: number;
+  truncated: boolean;
+}

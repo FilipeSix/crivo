@@ -1,0 +1,282 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MaterialFormat {
+    Video,
+    Pdf,
+    Guide,
+    Course,
+}
+
+impl MaterialFormat {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            MaterialFormat::Video => "video",
+            MaterialFormat::Pdf => "pdf",
+            MaterialFormat::Guide => "guide",
+            MaterialFormat::Course => "course",
+        }
+    }
+
+    pub fn from_db(s: &str) -> Self {
+        match s {
+            "video" => MaterialFormat::Video,
+            "pdf" => MaterialFormat::Pdf,
+            "course" => MaterialFormat::Course,
+            _ => MaterialFormat::Guide,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LanguageFilter {
+    Both,
+    Pt,
+    En,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DifficultyLevel {
+    Any,
+    Beginner,
+    Intermediate,
+    Advanced,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShelfStatus {
+    ToStudy,
+    Studying,
+    Done,
+}
+
+impl ShelfStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ShelfStatus::ToStudy => "toStudy",
+            ShelfStatus::Studying => "studying",
+            ShelfStatus::Done => "done",
+        }
+    }
+
+    pub fn from_db(s: &str) -> Self {
+        match s {
+            "studying" => ShelfStatus::Studying,
+            "done" => ShelfStatus::Done,
+            _ => ShelfStatus::ToStudy,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchRequest {
+    pub query: String,
+    pub must_have: Option<String>,
+    pub formats: Vec<MaterialFormat>,
+    pub language: LanguageFilter,
+    pub level: DifficultyLevel,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RawCandidate {
+    pub url: String,
+    pub title: String,
+    pub source_id: String,
+    pub source_label: String,
+    pub format: MaterialFormat,
+    pub author_or_channel: Option<String>,
+    pub published_year: Option<i32>,
+    pub language_hint: Option<String>,
+    pub snippet: String,
+    pub duration_minutes: Option<u32>,
+    pub pages_estimate: Option<u32>,
+    pub engagement_signal: Option<u64>,
+    pub is_free: bool,
+    pub extra_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InspectedContent {
+    pub body_text: String,
+    pub headings: Vec<String>,
+    pub code_blocks: usize,
+    pub has_transcript: bool,
+    pub detected_language: String,
+    pub estimated_minutes: Option<u32>,
+    pub extraction_warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchedExcerpt {
+    pub concept: String,
+    pub text: String,
+    pub timestamp: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreBreakdown {
+    pub coverage: Option<u8>,
+    pub density: u8,
+    pub trust: u8,
+    pub study_fit: u8,
+    pub queryless_mode: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaterialCard {
+    pub id: String,
+    pub url: String,
+    pub title: String,
+    pub format: MaterialFormat,
+    pub language: String,
+    pub source_label: String,
+    pub author_or_channel: Option<String>,
+    pub published_year: Option<i32>,
+    pub estimated_label: String,
+    pub is_free: bool,
+    pub score: u8,
+    pub breakdown: ScoreBreakdown,
+    pub delivers: Vec<String>,
+    pub warnings: Vec<String>,
+    pub why_passed: Vec<String>,
+    pub excerpts: Vec<MatchedExcerpt>,
+    pub extracted_text_preview: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscardedMaterial {
+    pub url: String,
+    pub title: String,
+    pub format: MaterialFormat,
+    pub source_label: String,
+    pub score: u8,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchResponse {
+    pub query: String,
+    pub expanded_queries: Vec<String>,
+    pub approved: Vec<MaterialCard>,
+    pub discarded: Vec<DiscardedMaterial>,
+    pub warnings: Vec<String>,
+    pub elapsed_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TelemetryStatus {
+    Scan,
+    Fetch,
+    Parse,
+    Ok,
+    Warn,
+    Skip,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TelemetryEvent {
+    pub source_id: String,
+    pub status: TelemetryStatus,
+    pub message: String,
+    pub progress: u8,
+    pub timestamp_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShelfItem {
+    pub id: String,
+    pub url: String,
+    pub collection: String,
+    pub status: ShelfStatus,
+    pub notes: String,
+    pub ai_verdict: Option<String>,
+    pub card: MaterialCard,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionSummary {
+    pub name: String,
+    pub total: usize,
+    pub done: usize,
+    pub studying: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiPromptBundle {
+    pub prompt: String,
+    pub char_count: usize,
+    pub item_count: usize,
+    pub truncated: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_request_and_material_card_serialize_camel_case() {
+        let req = SearchRequest {
+            query: "banco vetorial".into(),
+            must_have: Some("exemplos".into()),
+            formats: vec![MaterialFormat::Video, MaterialFormat::Pdf],
+            language: LanguageFilter::Both,
+            level: DifficultyLevel::Beginner,
+        };
+        let json = serde_json::to_string(&req).unwrap();
+        assert!(json.contains("\"mustHave\":\"exemplos\""));
+        let parsed: SearchRequest = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.query, "banco vetorial");
+
+        let card = MaterialCard {
+            id: "mat-1".into(),
+            url: "https://example.com/vector-db".into(),
+            title: "Vector DB Guide".into(),
+            format: MaterialFormat::Guide,
+            language: "EN".into(),
+            source_label: "web".into(),
+            author_or_channel: Some("Docs".into()),
+            published_year: Some(2026),
+            estimated_label: "12 min".into(),
+            is_free: true,
+            score: 88,
+            breakdown: ScoreBreakdown {
+                coverage: Some(92),
+                density: 84,
+                trust: 86,
+                study_fit: 90,
+                queryless_mode: false,
+            },
+            delivers: vec!["Cobre: vector, database".into()],
+            warnings: vec![],
+            why_passed: vec!["Exemplos de código".into()],
+            excerpts: vec![MatchedExcerpt {
+                concept: "vector".into(),
+                text: "A vector database indexes embeddings.".into(),
+                timestamp: None,
+            }],
+            extracted_text_preview: "A vector database indexes embeddings.".into(),
+        };
+        let card_json = serde_json::to_string(&card).unwrap();
+        assert!(card_json.contains("\"estimatedLabel\":\"12 min\""));
+        assert!(card_json.contains("\"querylessMode\":false"));
+    }
+}
