@@ -7,55 +7,71 @@ interface SidebarProps {
   scanning: boolean;
 }
 
+const SIDEBAR_CAT = [
+  " /\\_/\\",
+  "( o.o )",
+  " > ^ <",
+].join("\n");
+
 export function Sidebar({
   activeView,
   onSelectView,
   shelfCount,
   scanning,
 }: SidebarProps) {
+  const navRailY = activeView === "radar" ? 0 : 36;
+
   return (
     <aside className="w-48 shrink-0 border-r border-[var(--line)] bg-[var(--bg)] flex flex-col justify-between select-none">
       <div className="px-3.5 pt-4 pb-4 space-y-6">
-        {/* Compact Terminal Header + Status */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-[13px]">
-            <span className="font-bold text-[var(--fg)]">crivo</span>
-            <span className="inline-flex items-center gap-1 text-[12px] text-[var(--dim)]">
-              <span
-                className={
-                  scanning ? "text-[var(--accent)]" : "text-[var(--dim)]"
-                }
-              >
-                ●
-              </span>
-              <span>{scanning ? "buscando" : "pronto"}</span>
-            </span>
+        {/* Compact Terminal Logo + Static ASCII Cat + Status */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="space-y-1">
+              <div className="text-[15px] font-bold text-[var(--fg)] leading-none tracking-tight">
+                crivo
+              </div>
+              <div className="inline-flex items-center gap-1.5 text-[11px] text-[var(--dim)]">
+                <span
+                  className={
+                    scanning ? "text-[var(--accent)]" : "text-[var(--dim)]"
+                  }
+                >
+                  ●
+                </span>
+                <span>{scanning ? "buscando" : "pronto"}</span>
+              </div>
+            </div>
+            <pre
+              aria-hidden="true"
+              className="m-0 text-[10px] leading-[1.1] text-[var(--dim)] select-none shrink-0"
+            >
+              {SIDEBAR_CAT}
+            </pre>
           </div>
-          <p className="text-[11px] text-[var(--dim)] leading-snug">
-            curadoria · local &amp; gratuita
-          </p>
         </div>
 
-        {/* Navigation */}
-        <nav aria-label="Navegação principal" className="space-y-1">
+        {/* Navigation with smooth gliding ▌ indicator */}
+        <nav aria-label="Navegação principal" className="relative space-y-1">
+          <span
+            aria-hidden="true"
+            style={{ transform: `translateY(${navRailY}px)` }}
+            className="selection-rail-indicator pointer-events-none absolute left-2 top-1.5 z-10 text-[13px] leading-[20px] font-bold text-[var(--accent)]"
+          >
+            ▌
+          </span>
+
           <button
             type="button"
             onClick={() => onSelectView("radar")}
-            className={`w-full flex items-center justify-between px-2 py-1.5 text-left text-[13px] transition-colors cursor-pointer ${
+            className={`w-full h-8 flex items-center justify-between px-2 text-left text-[13px] transition-colors cursor-pointer ${
               activeView === "radar"
                 ? "bg-[var(--bg-raised)] text-[var(--fg)] font-bold"
                 : "text-[var(--dim)] hover:bg-[var(--bg-raised)] hover:text-[var(--fg)]"
             }`}
           >
             <span className="flex items-center gap-1.5">
-              <span
-                aria-hidden="true"
-                className={
-                  activeView === "radar"
-                    ? "text-[var(--accent)]"
-                    : "text-transparent"
-                }
-              >
+              <span aria-hidden="true" className="text-transparent">
                 ▌
               </span>
               <span>~/radar</span>
@@ -66,21 +82,14 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onSelectView("estante")}
-            className={`w-full flex items-center justify-between px-2 py-1.5 text-left text-[13px] transition-colors cursor-pointer ${
+            className={`w-full h-8 flex items-center justify-between px-2 text-left text-[13px] transition-colors cursor-pointer ${
               activeView === "estante"
                 ? "bg-[var(--bg-raised)] text-[var(--fg)] font-bold"
                 : "text-[var(--dim)] hover:bg-[var(--bg-raised)] hover:text-[var(--fg)]"
             }`}
           >
             <span className="flex items-center gap-1.5">
-              <span
-                aria-hidden="true"
-                className={
-                  activeView === "estante"
-                    ? "text-[var(--accent)]"
-                    : "text-transparent"
-                }
-              >
+              <span aria-hidden="true" className="text-transparent">
                 ▌
               </span>
               <span>~/estante</span>

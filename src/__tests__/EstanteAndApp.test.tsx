@@ -139,4 +139,23 @@ describe("EstanteView & App", () => {
       await screen.findByPlaceholderText(/o que você quer aprender/i)
     ).toBeInTheDocument();
   });
+
+  it("renders sleeping ASCII cat art when Estante is empty", () => {
+    render(
+      <EstanteView
+        items={[]}
+        collections={[]}
+        onOpenItem={vi.fn()}
+        onStatusChange={vi.fn()}
+        onOpenExternal={vi.fn()}
+      />
+    );
+
+    const cat = screen.getByTestId("estante-empty-cat");
+    expect(cat).toHaveAttribute("aria-hidden", "true");
+    expect(cat.textContent).toContain("/\\_/\\");
+    expect(
+      screen.getByText(/sua estante está vazia por enquanto\./i)
+    ).toBeInTheDocument();
+  });
 });

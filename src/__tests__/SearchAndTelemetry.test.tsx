@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { SearchBar } from "../components/SearchBar";
@@ -153,5 +153,45 @@ describe("SearchBar & TelemetryConsole", () => {
 
     await user.click(screen.getByRole("button", { name: /\[ver log\]/i }));
     expect(screen.getByText(/3 vídeos validados/i)).toBeInTheDocument();
+  });
+
+  it("renders ASCII cat mascot behind search box, peeks every 8s, and pauses while typing", () => {
+    vi.useFakeTimers();
+    try {
+      render(
+        <SearchBar
+          loading={false}
+          onSearch={vi.fn()}
+          onInspectUrl={vi.fn()}
+        />
+      );
+
+      const cat = screen.getByTestId("mascot-cat");
+      expect(cat).toHaveAttribute("aria-hidden", "true");
+      expect(cat.className).toContain("pointer-events-none");
+      expect(cat.className).not.toContain("mascot-on");
+
+      // Typing right before the 8s tick should skip this cycle
+      act(() => {
+        vi.advanceTimersByTime(7500);
+        fireEvent.keyDown(window, { key: "a" });
+        vi.advanceTimersByTime(500);
+      });
+      expect(cat.className).not.toContain("mascot-on");
+
+      // Next 8s tick with no recent typing triggers the peek
+      act(() => {
+        vi.advanceTimersByTime(8000);
+      });
+      expect(cat.className).toContain("mascot-on");
+
+      // Hides automatically after scene finishes (~2.5s)
+      act(() => {
+        vi.advanceTimersByTime(3500);
+      });
+      expect(cat.className).not.toContain("mascot-on");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

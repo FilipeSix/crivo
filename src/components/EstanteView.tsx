@@ -47,6 +47,14 @@ function statusShort(status: ShelfStatus): { label: string; cls: string } {
   }
 }
 
+const EMPTY_SHELF_ART = [
+  " ┌─────────┐               ",
+  " │  ·   ·  │    /\\_/\\   z ",
+  " ├─────────┤   ( -.- )   Z",
+  " │         │    > ^ <     ",
+  " └─────────┘              ",
+].join("\n");
+
 export function EstanteView({
   items,
   collections,
@@ -253,11 +261,22 @@ export function EstanteView({
 
       {filtered.length === 0 ? (
         <BoxFrame title="itens" raised>
-          <div className="py-6 text-center text-[12px] text-[var(--dim)] space-y-1">
-            <div>nenhum item encontrado na estante</div>
-            <p>
-              salve materiais do radar ou cole um veredito de ia para organizá-los aqui.
-            </p>
+          <div className="py-8 flex flex-col items-center justify-center text-center space-y-3">
+            <pre
+              aria-hidden="true"
+              data-testid="estante-empty-cat"
+              className="m-0 text-[12px] leading-[1.2] text-[var(--dim)] select-none whitespace-pre"
+            >
+              {EMPTY_SHELF_ART}
+            </pre>
+            <div className="space-y-1 text-[12px]">
+              <div className="text-[var(--fg)]">
+                sua estante está vazia por enquanto.
+              </div>
+              <p className="text-[var(--dim)]">
+                salve materiais do radar para acompanhar seus estudos aqui.
+              </p>
+            </div>
           </div>
         </BoxFrame>
       ) : (

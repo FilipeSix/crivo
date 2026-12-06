@@ -190,8 +190,8 @@ export function RadarView({
     <div
       className={
         isIdleHero
-          ? "max-w-3xl mx-auto pt-10 md:pt-14 pb-16 space-y-5"
-          : "space-y-3.5 pb-20"
+          ? "max-w-3xl mx-auto pt-12 md:pt-16 pb-16 space-y-5"
+          : "pt-8 space-y-3.5 pb-20"
       }
     >
       {isIdleHero && (
@@ -200,7 +200,7 @@ export function RadarView({
             encontre material que realmente ensina.
           </h1>
           <p className="text-[12px] text-[var(--dim)]">
-            varredura paralela em cursos, vídeos, livros e guias — sem api paga e sem ruído.
+            curadoria de estudos · local &amp; gratuita
           </p>
         </header>
       )}
