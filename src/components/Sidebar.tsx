@@ -14,146 +14,110 @@ export function Sidebar({
   scanning,
 }: SidebarProps) {
   return (
-    <aside className="w-56 shrink-0 border-r border-white/[0.07] bg-[#0A0D11]/95 flex flex-col justify-between select-none">
-      <div className="px-4 pt-5 pb-4 space-y-7">
-        {/* Minimal ASCII Wordmark + Live Status Pill */}
-        <div className="space-y-3 px-1">
-          <div className="flex items-center justify-between">
-            <span className="font-mono-tui text-[10px] tracking-[0.18em] text-[#5C6573]">
-              CRIVO // TUI
-            </span>
-            <span
-              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono-tui border ${
-                scanning
-                  ? "border-[#34D399]/40 bg-[#34D399]/10 text-[#34D399]"
-                  : "border-white/[0.08] bg-white/[0.03] text-[#9BA3B0]"
-              }`}
-            >
+    <aside className="w-56 shrink-0 border-r border-[var(--line)] bg-[var(--bg)] flex flex-col justify-between select-none">
+      <div className="px-4 pt-5 pb-4 space-y-6">
+        {/* Wordmark + Status */}
+        <div className="space-y-2.5 px-1">
+          <div className="flex items-center justify-between text-[12px]">
+            <span className="text-[var(--dim)]">crivo</span>
+            <span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--dim)]">
               <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  scanning
-                    ? "bg-[#34D399] animate-pulse-emerald"
-                    : "bg-[#34D399]/75"
-                }`}
-              />
-              {scanning ? "SCAN" : "READY"}
+                className={
+                  scanning ? "text-[var(--accent)]" : "text-[var(--dim)]"
+                }
+              >
+                ●
+              </span>
+              {scanning ? "buscando" : "pronto"}
             </span>
           </div>
 
           <pre
             aria-label="Crivo"
-            className="font-mono-tui text-[10.5px] leading-[1.12] text-[#34D399] tracking-tight"
+            className="text-[11px] leading-[1.12] text-[var(--accent)]"
           >
 {`┌─┐┬─┐┬┬  ┬┌─┐
 │  ├┬┘│└┐┌┘│ │
 └─┘┴└─┴ └┘ └─┘`}
           </pre>
-          <p className="text-[11px] text-[#5C6573] font-prose leading-snug">
-            Curadoria determinística de estudos · local &amp; gratuita
+          <p className="text-[12px] text-[var(--dim)] leading-snug">
+            curadoria de estudos · local &amp; gratuita
           </p>
         </div>
 
         {/* Navigation */}
         <nav aria-label="Navegação principal" className="space-y-1">
-          <div className="px-2.5 pb-1.5 font-mono-tui text-[10px] uppercase tracking-[0.16em] text-[#5C6573]">
-            Workspace
+          <div className="px-2 pb-1 text-[12px] text-[var(--dim)]">
+            navegação
           </div>
 
           <button
             type="button"
             onClick={() => onSelectView("radar")}
-            className={`group relative w-full flex items-center justify-between px-3 py-2 rounded-lg text-left text-[13px] transition-colors cursor-pointer ${
+            className={`relative w-full flex items-center justify-between px-2.5 py-2 text-left text-[13px] border transition-colors cursor-pointer ${
               activeView === "radar"
-                ? "bg-[#34D399]/10 text-[#EEF2F6] font-medium"
-                : "text-[#9BA3B0] hover:bg-white/[0.04] hover:text-[#EEF2F6]"
+                ? "bg-[var(--bg-raised)] border-[var(--line)] text-[var(--fg)] font-bold"
+                : "border-transparent text-[var(--dim)] hover:bg-[var(--bg-raised)] hover:text-[var(--fg)]"
             }`}
           >
-            {activeView === "radar" && (
+            <span className="flex items-center gap-2">
               <span
-                aria-hidden="true"
-                className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#34D399]"
-              />
-            )}
-            <span className="flex items-center gap-2.5">
-              <span
-                className={`font-mono-tui text-xs ${
+                className={
                   activeView === "radar"
-                    ? "text-[#34D399]"
-                    : "text-[#5C6573] group-hover:text-[#9BA3B0]"
-                }`}
+                    ? "text-[var(--accent)]"
+                    : "text-[var(--dim)]"
+                }
               >
-                ◈
+                {activeView === "radar" ? "▌" : " "}
               </span>
-              <span>Radar</span>
+              <span>~/radar</span>
             </span>
-            <kbd className="font-mono-tui text-[10px] px-1.5 py-0.5 rounded bg-white/[0.04] text-[#5C6573]">
-              1
-            </kbd>
+            <kbd className="text-[12px] text-[var(--dim)]">1</kbd>
           </button>
 
           <button
             type="button"
             onClick={() => onSelectView("estante")}
-            className={`group relative w-full flex items-center justify-between px-3 py-2 rounded-lg text-left text-[13px] transition-colors cursor-pointer ${
+            className={`relative w-full flex items-center justify-between px-2.5 py-2 text-left text-[13px] border transition-colors cursor-pointer ${
               activeView === "estante"
-                ? "bg-[#34D399]/10 text-[#EEF2F6] font-medium"
-                : "text-[#9BA3B0] hover:bg-white/[0.04] hover:text-[#EEF2F6]"
+                ? "bg-[var(--bg-raised)] border-[var(--line)] text-[var(--fg)] font-bold"
+                : "border-transparent text-[var(--dim)] hover:bg-[var(--bg-raised)] hover:text-[var(--fg)]"
             }`}
           >
-            {activeView === "estante" && (
+            <span className="flex items-center gap-2">
               <span
-                aria-hidden="true"
-                className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#34D399]"
-              />
-            )}
-            <span className="flex items-center gap-2.5">
-              <span
-                className={`font-mono-tui text-xs ${
+                className={
                   activeView === "estante"
-                    ? "text-[#34D399]"
-                    : "text-[#5C6573] group-hover:text-[#9BA3B0]"
-                }`}
+                    ? "text-[var(--accent)]"
+                    : "text-[var(--dim)]"
+                }
               >
-                ▤
+                {activeView === "estante" ? "▌" : " "}
               </span>
-              <span>Estante</span>
+              <span>~/estante</span>
             </span>
-            <span className="flex items-center gap-1.5">
+            <span className="flex items-center gap-2">
               {shelfCount > 0 && (
-                <span className="font-mono-tui text-[11px] px-1.5 py-0.2 rounded-full bg-[#34D399]/12 text-[#34D399] tabular-nums">
+                <span className="text-[12px] text-[var(--accent)] tabular-nums">
                   {shelfCount}
                 </span>
               )}
-              <kbd className="font-mono-tui text-[10px] px-1.5 py-0.5 rounded bg-white/[0.04] text-[#5C6573]">
-                2
-              </kbd>
+              <kbd className="text-[12px] text-[var(--dim)]">2</kbd>
             </span>
           </button>
         </nav>
       </div>
 
-      {/* Subtle Footer Keymap */}
-      <div className="px-4 py-4 border-t border-white/[0.06] text-[11px] text-[#5C6573] space-y-2">
-        <div className="font-mono-tui text-[10px] uppercase tracking-[0.15em] text-[#5C6573]/80">
-          Atalhos
+      {/* Footer Keymap */}
+      <div className="px-4 py-3.5 border-t border-[var(--line)] text-[12px] text-[var(--dim)] space-y-1">
+        <div>
+          <span className="text-[var(--fg)]">/</span> buscar
         </div>
-        <div className="flex items-center justify-between font-prose">
-          <span>Buscar</span>
-          <kbd className="font-mono-tui text-[10px] px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.07] text-[#9BA3B0]">
-            /
-          </kbd>
+        <div>
+          <span className="text-[var(--fg)]">1 2</span> abas
         </div>
-        <div className="flex items-center justify-between font-prose">
-          <span>Alternar abas</span>
-          <kbd className="font-mono-tui text-[10px] px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.07] text-[#9BA3B0]">
-            1 · 2
-          </kbd>
-        </div>
-        <div className="flex items-center justify-between font-prose">
-          <span>Fechar painel</span>
-          <kbd className="font-mono-tui text-[10px] px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.07] text-[#9BA3B0]">
-            Esc
-          </kbd>
+        <div>
+          <span className="text-[var(--fg)]">esc</span> fechar
         </div>
       </div>
     </aside>

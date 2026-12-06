@@ -243,7 +243,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex bg-[#080A0D] text-[#EEF2F6]">
+    <div className="min-h-screen flex bg-[var(--bg)] text-[var(--fg)]">
       <Sidebar
         activeView={activeView}
         onSelectView={setActiveView}
@@ -251,7 +251,7 @@ export default function App() {
         scanning={loading}
       />
 
-      <main className="flex-1 min-w-0 h-screen overflow-y-auto px-6 sm:px-8 py-6">
+      <main className="flex-1 min-w-0 h-screen overflow-y-auto px-6 py-5">
         <div className="max-w-5xl mx-auto">
           {activeView === "radar" ? (
             <RadarView
@@ -315,9 +315,9 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-lg bg-[#0E1319]/95 backdrop-blur-md border border-[#34D399]/40 font-mono-tui text-xs text-[#34D399] shadow-2xl"
+          className="fixed bottom-4 right-4 z-50 px-3 py-2 bg-[var(--bg-raised)] border border-[var(--accent)] text-xs text-[var(--accent)]"
         >
-          ✓ {toast}
+          ● {toast}
         </div>
       )}
     </div>

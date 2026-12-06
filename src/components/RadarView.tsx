@@ -79,22 +79,18 @@ export function RadarView({
     <div
       className={
         isIdleHero
-          ? "max-w-3xl mx-auto pt-10 md:pt-16 pb-16 space-y-8"
-          : "space-y-5 pb-20"
+          ? "max-w-3xl mx-auto pt-10 md:pt-14 pb-16 space-y-6"
+          : "space-y-4 pb-20"
       }
     >
-      {/* Hero Header when Idle */}
       {isIdleHero && (
-        <header className="text-center space-y-3.5">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#34D399]/10 border border-[#34D399]/20 font-mono-tui text-[11px] text-[#34D399]">
-            <span aria-hidden="true">◈</span>
-            <span>CRIVO // CURADORIA DETERMINÍSTICA</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#EEF2F6] font-prose">
-            Encontre material que realmente ensina.
+        <header className="space-y-2">
+          <div className="text-[12px] text-[var(--dim)]">~/radar</div>
+          <h1 className="text-[16px] font-bold text-[var(--fg)]">
+            encontre material que realmente ensina.
           </h1>
-          <p className="text-sm text-[#9BA3B0] font-prose max-w-xl mx-auto leading-relaxed">
-            Varredura paralela em vídeos, papers, repositórios e guias técnicos — sem API paga e sem ruído de SEO.
+          <p className="text-[13px] text-[var(--dim)] leading-relaxed">
+            varredura paralela em cursos, vídeos, livros e guias — sem api paga e sem ruído.
           </p>
         </header>
       )}
@@ -114,11 +110,10 @@ export function RadarView({
         }}
       />
 
-      {/* Quick-Start Chips & Minimal Architecture Strip when Idle */}
       {isIdleHero && (
-        <div className="space-y-8">
-          <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
-            <span className="text-[#5C6573] font-prose mr-1">Experimente:</span>
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center gap-2 text-[12px]">
+            <span className="text-[var(--dim)]">experimente:</span>
             {SAMPLE_TOPICS.map((topic) => (
               <button
                 key={topic}
@@ -132,36 +127,36 @@ export function RadarView({
                     level: "any",
                   })
                 }
-                className="px-3 py-1.5 rounded-lg border border-white/[0.08] bg-[#0E1217] text-[#C8D0DC] hover:border-[#34D399]/45 hover:text-[#34D399] hover:bg-[#34D399]/6 font-mono-tui text-[11px] cursor-pointer transition-colors"
+                className="px-2.5 py-1 border border-[var(--line)] bg-[var(--bg-raised)] text-[var(--fg)] hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer transition-colors"
               >
-                › {topic}
+                ❯ {topic}
               </button>
             ))}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-            <div className="p-4 rounded-xl bg-[#0C1015]/80 border border-white/[0.06] space-y-1.5">
-              <div className="font-mono-tui text-[11px] text-[#34D399]">
-                [01] Varredura paralela
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="p-3.5 bg-[var(--bg-raised)] border border-[var(--line)] space-y-1">
+              <div className="text-[12px] text-[var(--accent)] font-bold">
+                01 varredura paralela
               </div>
-              <p className="text-xs text-[#9BA3B0] font-prose leading-relaxed">
-                YouTube, arXiv, OpenAlex, GitHub, Hacker News, Wikipedia e dev.to em PT e EN.
+              <p className="text-[12px] text-[var(--dim)] leading-relaxed">
+                youtube, web educacional, github, open library e hacker news em pt e en.
               </p>
             </div>
-            <div className="p-4 rounded-xl bg-[#0C1015]/80 border border-white/[0.06] space-y-1.5">
-              <div className="font-mono-tui text-[11px] text-[#38BDF8]">
-                [02] Inspeção real
+            <div className="p-3.5 bg-[var(--bg-raised)] border border-[var(--line)] space-y-1">
+              <div className="text-[12px] text-[var(--accent)] font-bold">
+                02 inspeção real
               </div>
-              <p className="text-xs text-[#9BA3B0] font-prose leading-relaxed">
-                Lê transcrições, PDFs e estrutura real do conteúdo antes de pontuar de 0 a 100.
+              <p className="text-[12px] text-[var(--dim)] leading-relaxed">
+                lê transcrições, pdfs e estrutura real do conteúdo antes de pontuar.
               </p>
             </div>
-            <div className="p-4 rounded-xl bg-[#0C1015]/80 border border-white/[0.06] space-y-1.5">
-              <div className="font-mono-tui text-[11px] text-[#F59E0B]">
-                [03] Estante &amp; IA 1-clique
+            <div className="p-3.5 bg-[var(--bg-raised)] border border-[var(--line)] space-y-1">
+              <div className="text-[12px] text-[var(--accent)] font-bold">
+                03 estante &amp; ia 1-clique
               </div>
-              <p className="text-xs text-[#9BA3B0] font-prose leading-relaxed">
-                Salve localmente em SQLite e leve o material limpo para qualquer IA gratuita.
+              <p className="text-[12px] text-[var(--dim)] leading-relaxed">
+                salve localmente em sqlite e leve o material limpo para qualquer ia gratuita.
               </p>
             </div>
           </div>
@@ -183,52 +178,51 @@ export function RadarView({
       />
 
       {error && (
-        <div className="p-4 rounded-xl border border-[#FB7185]/35 bg-[#FB7185]/8 text-xs text-[#FB7185] font-mono-tui">
-          [ERRO] {error}
+        <div className="p-3 border border-[var(--err)] bg-[var(--bg-raised)] text-[12px] text-[var(--err)]">
+          [erro] {error}
         </div>
       )}
 
       {response && response.warnings.length > 0 && (
-        <div className="p-3.5 rounded-xl border border-[#F59E0B]/30 bg-[#F59E0B]/8 text-xs text-[#F59E0B] space-y-1 font-prose">
+        <div className="p-3 border border-[var(--warn)] bg-[var(--bg-raised)] text-[12px] text-[var(--warn)] space-y-1">
           {response.warnings.map((w, i) => (
-            <div key={i}>⚠ {w}</div>
+            <div key={i}>! {w}</div>
           ))}
         </div>
       )}
 
-      {/* Results Header & Approved Grid */}
       {response && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#9BA3B0] pb-1">
-            <div className="flex items-center gap-2 font-mono-tui text-[11px]">
-              <span className="text-[#34D399] font-semibold">
-                {response.approved.length} APROVADOS
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--dim)] pb-1 border-b border-[var(--line)]">
+            <div className="flex items-center gap-2">
+              <span className="text-[var(--accent)] font-bold">
+                {response.approved.length} aprovados
               </span>
-              <span className="text-[#5C6573]">·</span>
+              <span>·</span>
               <span>{response.discarded.length} descartados</span>
-              <span className="text-[#5C6573]">·</span>
+              <span>·</span>
               <span className="tabular-nums">
                 {(response.elapsedMs / 1000).toFixed(1)}s
               </span>
             </div>
-            {response.expandedQueries.length > 1 && (
-              <div className="font-mono-tui text-[11px] text-[#5C6573]">
-                PT↔EN: {response.expandedQueries.join(" | ")}
+            {response.expandedQueries.length > 0 && (
+              <div className="text-[12px] text-[var(--dim)] truncate">
+                {response.expandedQueries.join(" | ")}
               </div>
             )}
           </div>
 
           {response.approved.length === 0 ? (
-            <div className="tui-panel p-8 text-center text-xs text-[#9BA3B0] space-y-2">
-              <div className="font-mono-tui text-[#F59E0B] font-semibold">
-                [NENHUM MATERIAL PASSOU NO CRIVO]
+            <div className="tui-panel p-6 text-center text-[12px] text-[var(--dim)] space-y-2">
+              <div className="text-[var(--warn)] font-bold">
+                nenhum material passou no crivo
               </div>
-              <p className="font-prose">
-                Tente simplificar o termo de busca, ativar PT+EN ou conferir os itens descartados abaixo.
+              <p>
+                tente simplificar o termo de busca, ativar pt+en ou conferir os itens descartados abaixo.
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
               {response.approved.map((card, index) => (
                 <MaterialCard
                   key={card.id}
@@ -251,38 +245,33 @@ export function RadarView({
             </div>
           )}
 
-          {/* Discarded Section */}
           {response.discarded.length > 0 && (
             <div className="tui-panel overflow-hidden">
               <button
                 type="button"
                 onClick={() => setShowDiscarded((s) => !s)}
-                className="w-full flex items-center justify-between px-4 py-3 text-xs text-[#9BA3B0] hover:text-[#EEF2F6] transition-colors cursor-pointer"
+                className="w-full flex items-center justify-between px-4 py-2.5 text-[12px] text-[var(--dim)] hover:text-[var(--fg)] transition-colors cursor-pointer"
               >
-                <span className="font-prose font-medium">
+                <span>
                   {showDiscarded ? "▾" : "▸"} Descartados pelo filtro (
                   {response.discarded.length})
                 </span>
-                <span className="font-mono-tui text-[11px] text-[#5C6573]">
-                  transparência do crivo
-                </span>
+                <span>transparência do crivo</span>
               </button>
               {showDiscarded && (
-                <div className="border-t border-white/[0.06] divide-y divide-white/[0.05]">
+                <div className="border-t border-[var(--line)] divide-y divide-[var(--line)]">
                   {response.discarded.map((d, i) => (
                     <div
                       key={`${d.url}-${i}`}
-                      className="px-4 py-3 flex items-center justify-between gap-4 text-xs"
+                      className="px-4 py-2.5 flex items-center justify-between gap-4 text-[12px]"
                     >
                       <div className="min-w-0 space-y-0.5">
-                        <div className="text-[#C8D0DC] truncate font-prose">
-                          {d.title}
-                        </div>
-                        <div className="text-[11px] text-[#F59E0B]/85 font-prose">
+                        <div className="text-[var(--fg)] truncate">{d.title}</div>
+                        <div className="text-[var(--warn)]">
                           motivo: {d.reason}
                         </div>
                       </div>
-                      <span className="shrink-0 font-mono-tui text-[#5C6573] font-semibold tabular-nums">
+                      <span className="shrink-0 text-[var(--dim)] tabular-nums">
                         {d.score}/100
                       </span>
                     </div>
@@ -294,25 +283,24 @@ export function RadarView({
         </div>
       )}
 
-      {/* Floating Compare Bar */}
       {selectedCompare.length >= 2 && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-xl bg-[#0E1319]/95 backdrop-blur-md border border-[#34D399]/50 shadow-2xl flex items-center gap-4 text-xs">
-          <span className="text-[#EEF2F6] font-prose">
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 px-4 py-2 bg-[var(--bg-raised)] border border-[var(--accent)] flex items-center gap-4 text-[12px]">
+          <span className="text-[var(--fg)]">
             {selectedCompare.length} materiais selecionados
           </span>
           <button
             type="button"
             onClick={() => onCompareWithAi(selectedCompare)}
-            className="px-3.5 py-1.5 rounded-lg font-mono-tui font-semibold bg-[#34D399] text-[#080A0D] hover:bg-[#4ADE80] transition-colors cursor-pointer"
+            className="px-2.5 py-1 font-bold bg-[var(--accent)] text-[var(--bg)] hover:opacity-90 transition-opacity cursor-pointer"
           >
-            ⚡ COMPARAR COM IA ({selectedCompare.length})
+            comparar com ia ({selectedCompare.length})
           </button>
           <button
             type="button"
             onClick={() => setSelectedCompare([])}
-            className="text-[#9BA3B0] hover:text-[#EEF2F6] font-mono-tui cursor-pointer"
+            className="text-[var(--dim)] hover:text-[var(--fg)] cursor-pointer"
           >
-            limpar
+            [limpar]
           </button>
         </div>
       )}

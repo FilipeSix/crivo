@@ -128,7 +128,9 @@ describe("EstanteView & App", () => {
     expect(screen.getByPlaceholderText(/o que você quer aprender/i)).toBeInTheDocument();
 
     fireEvent.keyDown(window, { key: "2" });
-    expect(await screen.findByText(/crivo:\/\/estante/i)).toBeInTheDocument();
+    expect(
+      await screen.findByPlaceholderText(/filtrar na estante/i)
+    ).toBeInTheDocument();
 
     fireEvent.keyDown(window, { key: "1" });
     expect(

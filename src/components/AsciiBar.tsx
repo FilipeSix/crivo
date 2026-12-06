@@ -21,31 +21,25 @@ export function AsciiBar({
   const pct = Math.round(ratio * 100);
 
   const colorClass =
-    tone === "emerald"
-      ? "text-[#34D399]"
-      : tone === "amber"
-        ? "text-[#F59E0B]"
-        : tone === "cyan"
-          ? "text-[#38BDF8]"
-          : pct >= 75
-            ? "text-[#34D399]"
-            : pct >= 55
-              ? "text-[#F59E0B]"
-              : "text-[#FB7185]";
+    tone === "amber"
+      ? "text-[var(--warn)]"
+      : tone === "emerald" || tone === "cyan"
+        ? "text-[var(--accent)]"
+        : pct >= 75
+          ? "text-[var(--ok)]"
+          : pct >= 55
+            ? "text-[var(--warn)]"
+            : "text-[var(--err)]";
 
   return (
-    <span className="inline-flex items-center gap-1.5 font-mono-tui text-[11px] tabular-nums">
-      {label && <span className="text-[#9BA3B0]">{label}</span>}
-      <span className="text-[#5C6573]/70 select-none">[</span>
-      <span className={`${colorClass} tracking-[-0.08em]`}>
-        {"█".repeat(filled)}
+    <span className="inline-flex items-center gap-1.5 text-[12px] tabular-nums">
+      {label && <span className="text-[var(--dim)]">{label}</span>}
+      <span className="inline-flex items-center">
+        <span className={colorClass}>{"█".repeat(filled)}</span>
+        <span className="text-[var(--line)]">{"░".repeat(empty)}</span>
       </span>
-      <span className="text-white/10 tracking-[-0.08em]">
-        {"░".repeat(empty)}
-      </span>
-      <span className="text-[#5C6573]/70 select-none">]</span>
       {showPercent && (
-        <span className={`${colorClass} font-medium min-w-[3.2ch] text-right`}>
+        <span className={`${colorClass} min-w-[3.2ch] text-right`}>
           {pct}%
         </span>
       )}

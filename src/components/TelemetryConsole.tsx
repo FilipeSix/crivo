@@ -20,17 +20,17 @@ const BRAILLE_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", 
 function badgeStyle(status: TelemetryStatus): { tag: string; cls: string } {
   switch (status) {
     case "scan":
-      return { tag: "[SCAN]", cls: "text-[#38BDF8]" };
+      return { tag: "[SCAN]", cls: "text-[var(--dim)]" };
     case "fetch":
-      return { tag: "[FETCH]", cls: "text-[#A78BFA]" };
+      return { tag: "[FETCH]", cls: "text-[var(--fg)]" };
     case "parse":
-      return { tag: "[PARSE]", cls: "text-[#34D399]" };
+      return { tag: "[PARSE]", cls: "text-[var(--accent)]" };
     case "ok":
-      return { tag: "[OK]", cls: "text-[#34D399] font-semibold" };
+      return { tag: "[OK]", cls: "text-[var(--ok)] font-bold" };
     case "warn":
-      return { tag: "[WARN]", cls: "text-[#F59E0B] font-semibold" };
+      return { tag: "[WARN]", cls: "text-[var(--warn)] font-bold" };
     case "skip":
-      return { tag: "[SKIP]", cls: "text-[#5C6573]" };
+      return { tag: "[SKIP]", cls: "text-[var(--dim)]" };
   }
 }
 
@@ -70,7 +70,6 @@ export function TelemetryConsole({
 
   if (!active && events.length === 0) return null;
 
-  // Latest state per sourceId while preserving order
   const latestBySource = new Map<string, TelemetryEvent>();
   for (const ev of events) {
     latestBySource.set(ev.sourceId, ev);
@@ -83,26 +82,25 @@ export function TelemetryConsole({
   const warnCount = rows.filter((r) => r.status === "warn").length;
   const spinner = BRAILLE_FRAMES[frame % BRAILLE_FRAMES.length];
 
-  // Compact 1-line telemetry ribbon once scan finishes (unless user opens log)
   if (!active && !expandedWhenIdle) {
     const headline = summary
       ? `${summary.approvedCount} ${
           summary.approvedCount === 1 ? "material filtrado" : "materiais filtrados"
         } em ${(summary.elapsedMs / 1000).toFixed(1)}s`
-      : `Varredura concluída · ${rows.length} ${
+      : `varredura concluída · ${rows.length} ${
           rows.length === 1 ? "fonte" : "fontes"
         }`;
 
     return (
       <section
         aria-label="Telemetria ao vivo"
-        className="flex items-center justify-between gap-3 px-4 py-2 rounded-lg bg-[#0C1015] border border-white/[0.07] text-xs font-mono-tui"
+        className="flex items-center justify-between gap-3 px-3 py-1.5 bg-[var(--bg-raised)] border border-[var(--line)] text-[12px]"
       >
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="text-[#34D399] shrink-0">✓</span>
-          <span className="text-[#EEF2F6] truncate">{headline}</span>
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-[var(--accent)] shrink-0">●</span>
+          <span className="text-[var(--dim)] truncate">{headline}</span>
           {warnCount > 0 && (
-            <span className="text-[#F59E0B] text-[11px] shrink-0">
+            <span className="text-[var(--warn)] shrink-0">
               · {warnCount} {warnCount === 1 ? "aviso" : "avisos"}
             </span>
           )}
@@ -110,7 +108,7 @@ export function TelemetryConsole({
         <button
           type="button"
           onClick={() => setExpandedWhenIdle(true)}
-          className="shrink-0 text-[11px] text-[#9BA3B0] hover:text-[#34D399] transition-colors cursor-pointer"
+          className="shrink-0 text-[12px] text-[var(--dim)] hover:text-[var(--accent)] transition-colors cursor-pointer"
         >
           [ver log]
         </button>
@@ -121,21 +119,20 @@ export function TelemetryConsole({
   return (
     <section
       aria-label="Telemetria ao vivo"
-      className={`tui-panel overflow-hidden text-xs font-mono-tui ${
+      className={`tui-panel overflow-hidden text-[12px] ${
         active ? "tui-panel-active" : ""
       }`}
     >
-      {/* Live Header */}
-      <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/[0.06] bg-white/[0.02]">
-        <div className="flex items-center gap-2.5">
-          <span className="text-[#34D399]">
-            {active ? spinner : "✓"}
+      <div className="flex items-center justify-between px-4 py-2 border-b border-[var(--line)] bg-[var(--bg)]">
+        <div className="flex items-center gap-2">
+          <span className="text-[var(--accent)]">
+            {active ? spinner : "●"}
           </span>
-          <span className="text-[#EEF2F6] font-semibold tracking-wider text-[11px]">
-            {active ? "TELEMETRIA AO VIVO" : "LOG DA VARREDURA"}
+          <span className="text-[var(--fg)] font-bold">
+            {active ? "telemetria ao vivo" : "log da varredura"}
           </span>
           {active && (
-            <span className="text-[11px] text-[#5C6573] tabular-nums">
+            <span className="text-[var(--dim)] tabular-nums">
               {(elapsedTenths / 10).toFixed(1)}s
             </span>
           )}
@@ -146,7 +143,7 @@ export function TelemetryConsole({
             <button
               type="button"
               onClick={() => setShowRaw((s) => !s)}
-              className="text-[11px] text-[#9BA3B0] hover:text-[#34D399] transition-colors cursor-pointer"
+              className="text-[var(--dim)] hover:text-[var(--accent)] transition-colors cursor-pointer"
             >
               {showRaw ? "[- ocultar bruto]" : `[+ log bruto (${events.length})]`}
             </button>
@@ -155,7 +152,7 @@ export function TelemetryConsole({
             <button
               type="button"
               onClick={() => setExpandedWhenIdle(false)}
-              className="text-[11px] text-[#9BA3B0] hover:text-[#EEF2F6] transition-colors cursor-pointer"
+              className="text-[var(--dim)] hover:text-[var(--fg)] transition-colors cursor-pointer"
             >
               [recolher]
             </button>
@@ -164,7 +161,6 @@ export function TelemetryConsole({
       </div>
 
       <div className="p-4 space-y-3">
-        {/* Kinetic ASCII Radar Matrix while scanning */}
         {active && (
           <AsciiRadarMatrix
             frame={frame}
@@ -175,13 +171,12 @@ export function TelemetryConsole({
         )}
 
         {rows.length === 0 && active && (
-          <div className="flex items-center gap-2 text-[#9BA3B0] px-1">
-            <span className="text-[#34D399]">{spinner}</span>
-            <span>Inicializando adaptadores paralelos em Rust...</span>
+          <div className="flex items-center gap-2 text-[var(--dim)] px-1">
+            <span className="text-[var(--accent)]">{spinner}</span>
+            <span>inicializando adaptadores paralelos em rust...</span>
           </div>
         )}
 
-        {/* Worker Stream Rows */}
         {rows.length > 0 && (
           <div className="space-y-1.5">
             {rows.map((ev) => {
@@ -193,17 +188,17 @@ export function TelemetryConsole({
               return (
                 <div
                   key={ev.sourceId}
-                  className="grid grid-cols-[16px_64px_96px_1fr_auto] items-center gap-2 py-0.5 text-[11px]"
+                  className="grid grid-cols-[16px_64px_96px_1fr_auto] items-center gap-2 py-0.5 text-[12px]"
                 >
                   <span
                     className={
                       isRunning
-                        ? "text-[#38BDF8]"
+                        ? "text-[var(--accent)]"
                         : ev.status === "warn"
-                          ? "text-[#F59E0B]"
+                          ? "text-[var(--warn)]"
                           : ev.status === "skip"
-                            ? "text-[#5C6573]"
-                            : "text-[#34D399]"
+                            ? "text-[var(--dim)]"
+                            : "text-[var(--ok)]"
                     }
                   >
                     {isRunning && active
@@ -212,23 +207,15 @@ export function TelemetryConsole({
                         ? "!"
                         : ev.status === "skip"
                           ? "·"
-                          : "✓"}
+                          : "●"}
                   </span>
                   <span className={b.cls}>{b.tag}</span>
-                  <span className="text-[#EEF2F6] truncate">{ev.sourceId}</span>
-                  <span className="text-[#9BA3B0] truncate font-prose">
-                    {ev.message}
-                  </span>
+                  <span className="text-[var(--fg)] truncate">{ev.sourceId}</span>
+                  <span className="text-[var(--dim)] truncate">{ev.message}</span>
                   <AsciiBar
                     value={ev.progress}
                     blocks={8}
-                    tone={
-                      ev.status === "warn"
-                        ? "amber"
-                        : isRunning
-                          ? "cyan"
-                          : "emerald"
-                    }
+                    tone={ev.status === "warn" ? "amber" : "emerald"}
                   />
                 </div>
               );
@@ -236,18 +223,15 @@ export function TelemetryConsole({
           </div>
         )}
 
-        {/* Raw Chronological Log */}
         {showRaw && events.length > 0 && (
-          <div className="mt-2 pt-2.5 border-t border-white/[0.06] max-h-36 overflow-y-auto space-y-1 text-[11px] text-[#5C6573]">
+          <div className="mt-2 pt-2.5 border-t border-[var(--line)] max-h-36 overflow-y-auto space-y-1 text-[12px] text-[var(--dim)]">
             {events.map((ev, i) => (
               <div key={`${ev.sourceId}-${i}`} className="truncate">
-                <span className="text-[#5C6573]/70">
-                  [{String(i + 1).padStart(2, "0")}]
-                </span>{" "}
+                <span>[{String(i + 1).padStart(2, "0")}]</span>{" "}
                 <span className={badgeStyle(ev.status).cls}>
                   {badgeStyle(ev.status).tag}
                 </span>{" "}
-                <span className="text-[#9BA3B0]">{ev.sourceId}</span> —{" "}
+                <span className="text-[var(--fg)]">{ev.sourceId}</span> —{" "}
                 {ev.message}
               </div>
             ))}
