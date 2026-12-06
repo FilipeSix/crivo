@@ -158,12 +158,7 @@
   50%, 100% { opacity: 0; }
 }
 
-@keyframes scanSweep {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(300%); }
-}
-
-@keyframes cardBoot {
+@keyframes rowEnter {
   0% {
     opacity: 0;
     transform: translateY(6px);
@@ -171,6 +166,52 @@
   100% {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@keyframes barFill {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes typeReveal {
+  0% {
+    transform: scaleX(1);
+  }
+  100% {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes tabEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes listScanOnce {
+  0% {
+    opacity: 0;
+    transform: translateY(0%);
+  }
+  12% {
+    opacity: 0.35;
+  }
+  85% {
+    opacity: 0.22;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(100%);
   }
 }
 
@@ -189,16 +230,57 @@
   animation: cursorBlink 1s steps(1, end) infinite;
 }
 
-.animate-scan-sweep {
-  animation: scanSweep 1.6s var(--ease) infinite;
+.animate-row-enter {
+  animation: rowEnter 260ms var(--ease) both;
+  animation-delay: calc(var(--i, 0) * 28ms);
 }
 
-.animate-card-boot {
-  animation: cardBoot 240ms var(--ease) both;
+.animate-bar-fill {
+  display: inline-block;
+  transform-origin: left center;
+  animation: barFill 320ms var(--ease) both;
+  animation-delay: var(--bar-delay, 0ms);
+}
+
+.animate-type-cover {
+  transform-origin: right center;
+  animation: typeReveal var(--type-duration, 340ms) steps(var(--type-steps, 16), end) both;
+}
+
+.animate-tab-enter {
+  animation: tabEnter 260ms var(--ease) both;
+}
+
+.tab-fade-exit {
+  opacity: 0;
+  transition: opacity 120ms var(--ease);
+}
+
+.animate-list-scan {
+  animation: listScanOnce 540ms var(--ease) forwards;
 }
 
 .animate-drawer-in {
   animation: drawerSlideIn 220ms var(--ease) both;
+}
+
+/* Indicador deslizante de seleção (somente transform) */
+.selection-rail-indicator {
+  transition: transform 160ms var(--ease), opacity 140ms var(--ease);
+  will-change: transform;
+}
+
+/* Mascote gato ASCII atrás da caixa de busca */
+.mascot-cat {
+  opacity: 0;
+  transform: translateY(14px);
+  transition: opacity 500ms ease, transform 600ms var(--ease);
+  will-change: transform, opacity;
+}
+
+.mascot-cat.mascot-on {
+  opacity: 0.75;
+  transform: translateY(0);
 }
 
 /* Scrollbar discreta estilo terminal */
@@ -221,10 +303,20 @@
     display: none;
   }
   .animate-cursor,
-  .animate-scan-sweep,
-  .animate-card-boot,
+  .animate-row-enter,
+  .animate-bar-fill,
+  .animate-type-cover,
+  .animate-tab-enter,
+  .animate-list-scan,
   .animate-drawer-in {
     animation: none !important;
+  }
+  .animate-type-cover,
+  .animate-list-scan {
+    display: none !important;
+  }
+  .mascot-cat {
+    display: none !important;
   }
   * {
     transition-duration: 0.01ms !important;

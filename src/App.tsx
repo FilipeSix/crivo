@@ -42,6 +42,8 @@ function canonicalizeUrl(raw: string): string {
 
 export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>("radar");
+  const [renderedView, setRenderedView] = useState<ActiveView>("radar");
+  const [tabExiting, setTabExiting] = useState(false);
   const [loading, setLoading] = useState(false);
   const [events, setEvents] = useState<TelemetryEvent[]>([]);
   const [response, setResponse] = useState<SearchResponse | null>(null);
@@ -58,6 +60,41 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const tabTimerRef = useRef<number | null>(null);
+
+  const switchView = useCallback((next: ActiveView) => {
+    setActiveView((curr) => {
+      if (curr === next) return curr;
+      if (tabTimerRef.current !== null) {
+        window.clearTimeout(tabTimerRef.current);
+        tabTimerRef.current = null;
+      }
+      const reduced =
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (reduced) {
+        setTabExiting(false);
+        setRenderedView(next);
+      } else {
+        setTabExiting(true);
+        tabTimerRef.current = window.setTimeout(() => {
+          setRenderedView(next);
+          setTabExiting(false);
+          tabTimerRef.current = null;
+        }, 120);
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (tabTimerRef.current !== null) {
+        window.clearTimeout(tabTimerRef.current);
+      }
+    };
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -112,18 +149,18 @@ export default function App() {
 
       if (e.key === "/") {
         e.preventDefault();
-        setActiveView("radar");
-        window.setTimeout(() => searchInputRef.current?.focus(), 0);
+        switchView("radar");
+        window.setTimeout(() => searchInputRef.current?.focus(), 140);
       } else if (e.key === "1") {
-        setActiveView("radar");
+        switchView("radar");
       } else if (e.key === "2") {
-        setActiveView("estante");
+        switchView("estante");
       }
     }
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [switchView]);
 
   const savedUrls = useMemo(
     () => new Set(shelfItems.map((i) => canonicalizeUrl(i.url))),
@@ -246,14 +283,19 @@ export default function App() {
     <div className="min-h-screen flex bg-[var(--bg)] text-[var(--fg)]">
       <Sidebar
         activeView={activeView}
-        onSelectView={setActiveView}
+        onSelectView={switchView}
         shelfCount={shelfItems.length}
         scanning={loading}
       />
 
       <main className="flex-1 min-w-0 h-screen overflow-y-auto px-6 py-5">
-        <div className="max-w-5xl mx-auto">
-          {activeView === "radar" ? (
+        <div
+          key={renderedView}
+          className={`max-w-5xl mx-auto ${
+            tabExiting ? "tab-fade-exit" : "animate-tab-enter"
+          }`}
+        >
+          {renderedView === "radar" ? (
             <RadarView
               loading={loading}
               events={events}

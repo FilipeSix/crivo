@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { TelemetryEvent, TelemetryStatus } from "../types/crivo";
 import { AsciiBar } from "./AsciiBar";
 import { BoxFrame } from "./BoxFrame";
+import { TypewriterText } from "./TypewriterText";
 
 interface TelemetrySummary {
   approvedCount: number;
@@ -94,7 +95,12 @@ export function TelemetryConsole({
         className="flex items-center justify-between gap-3 py-1 border-b border-[var(--line)] text-[12px] text-[var(--dim)]"
       >
         <div className="flex items-center gap-2 min-w-0">
-          <span className="truncate">{headline}</span>
+          <TypewriterText
+            text={headline}
+            surface="bg"
+            durationMs={360}
+            className="truncate"
+          />
           {warnCount > 0 && (
             <span className="text-[var(--warn)] shrink-0">
               · {warnCount} {warnCount === 1 ? "aviso" : "avisos"}
@@ -193,6 +199,7 @@ export function TelemetryConsole({
                   value={ev.progress}
                   blocks={10}
                   tone={ev.status === "warn" ? "amber" : "emerald"}
+                  animate={false}
                 />
               </div>
             );

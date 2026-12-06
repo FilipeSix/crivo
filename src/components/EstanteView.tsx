@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import type {
   CollectionSummary,
   ShelfItem,
@@ -55,7 +62,10 @@ export function EstanteView({
     "all"
   );
   const [localQuery, setLocalQuery] = useState("");
+  const [filterFocused, setFilterFocused] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [railOffsetY, setRailOffsetY] = useState(0);
+  const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   const filtered = useMemo(() => {
     const q = localQuery.trim().toLowerCase();
@@ -81,6 +91,15 @@ export function EstanteView({
   const safeIndex =
     filtered.length > 0 ? Math.min(selectedIndex, filtered.length - 1) : -1;
   const selectedItem = safeIndex >= 0 ? filtered[safeIndex] : null;
+
+  useLayoutEffect(() => {
+    const el = safeIndex >= 0 ? rowRefs.current[safeIndex] : null;
+    if (el) {
+      setRailOffsetY(el.offsetTop + Math.max(0, (el.offsetHeight - 20) / 2));
+    } else {
+      setRailOffsetY(0);
+    }
+  }, [safeIndex, filtered.length]);
 
   useEffect(() => {
     if (drawerOpen || filtered.length === 0) return;
@@ -117,6 +136,8 @@ export function EstanteView({
     <div className="space-y-3.5 pb-16">
       <BoxFrame
         title="~/estante"
+        typewriterTitle
+        active={filterFocused}
         right={
           <span className="text-[var(--dim)]">
             sqlite local · {items.length}{" "}
@@ -128,13 +149,29 @@ export function EstanteView({
           {/* Prompt filter */}
           <div className="flex items-center gap-2 py-0.5 text-[12px]">
             <span className="text-[var(--accent)] font-bold">❯</span>
-            <input
-              type="text"
-              value={localQuery}
-              onChange={(e) => setLocalQuery(e.target.value)}
-              placeholder="filtrar na estante por título, assunto, anotação ou veredito..."
-              className="w-full bg-transparent text-[13px] text-[var(--fg)] placeholder-[var(--dim)] focus:outline-none"
-            />
+            <div className="relative flex-1 flex items-center min-w-0">
+              <input
+                type="text"
+                value={localQuery}
+                onFocus={() => setFilterFocused(true)}
+                onBlur={() => setFilterFocused(false)}
+                onChange={(e) => setLocalQuery(e.target.value)}
+                placeholder="filtrar na estante por título, assunto, anotação ou veredito..."
+                className={`w-full bg-transparent text-[13px] text-[var(--fg)] placeholder-[var(--dim)] focus:outline-none ${
+                  !localQuery && filterFocused
+                    ? "caret-transparent"
+                    : "caret-[var(--accent)]"
+                }`}
+              />
+              {!localQuery && filterFocused && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-0 text-[var(--accent)] animate-cursor"
+                >
+                  █
+                </span>
+              )}
+            </div>
           </div>
 
           {/* Bracket-text Status & Collection Filters */}
@@ -228,6 +265,7 @@ export function EstanteView({
           {/* fzf-style dense shelf list */}
           <BoxFrame
             title={`itens (${filtered.length})`}
+            typewriterTitle
             right={
               <span className="text-[11px] text-[var(--dim)]">
                 j/k navegar · enter/x raio-x
@@ -237,32 +275,40 @@ export function EstanteView({
             <div
               role="listbox"
               aria-label="Itens da estante"
-              className="divide-y divide-[var(--line)]/50 -mx-3.5 -my-1"
+              className="relative overflow-hidden divide-y divide-[var(--line)]/50 -mx-3.5 -my-1"
             >
+              {safeIndex >= 0 && (
+                <span
+                  aria-hidden="true"
+                  style={{ transform: `translateY(${railOffsetY}px)` }}
+                  className="selection-rail-indicator pointer-events-none absolute left-3 top-0 z-10 text-[13px] leading-[20px] font-bold text-[var(--accent)]"
+                >
+                  ▌
+                </span>
+              )}
               {filtered.map((item, index) => {
                 const isSelected = index === safeIndex;
                 const st = statusShort(item.status);
+                const staggerIdx = Math.min(index, 14);
+                const rowStyle = { "--i": staggerIdx } as CSSProperties;
                 return (
                   <div
                     key={item.id}
+                    ref={(el) => {
+                      rowRefs.current[index] = el;
+                    }}
                     role="option"
                     aria-selected={isSelected}
+                    style={rowStyle}
                     onClick={() => setSelectedIndex(index)}
                     onDoubleClick={() => onOpenItem(item)}
-                    className={`grid grid-cols-[12px_26px_84px_82px_92px_24px_1fr] items-center gap-2 px-3 py-1.5 text-[13px] cursor-pointer transition-colors ${
+                    className={`animate-row-enter grid grid-cols-[12px_26px_84px_82px_92px_24px_1fr] items-center gap-2 px-3 py-1.5 text-[13px] cursor-pointer transition-colors ${
                       isSelected
                         ? "bg-[var(--bg-raised)]"
                         : "hover:bg-[var(--bg-raised)]/60"
                     }`}
                   >
-                    <span
-                      aria-hidden="true"
-                      className={
-                        isSelected
-                          ? "text-[var(--accent)] font-bold"
-                          : "text-transparent"
-                      }
-                    >
+                    <span aria-hidden="true" className="text-transparent">
                       ▌
                     </span>
                     <span className="text-right font-bold tabular-nums text-[var(--ok)]">
@@ -272,6 +318,7 @@ export function EstanteView({
                       value={item.card.score}
                       blocks={10}
                       showPercent={false}
+                      delayMs={staggerIdx * 28 + 60}
                     />
                     <span className={`text-[12px] truncate ${st.cls}`}>
                       {st.label}

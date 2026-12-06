@@ -91,6 +91,8 @@ export function SearchBar({
       <BoxFrame
         title="~/radar"
         active={loading || inputFocused}
+        typewriterTitle
+        className="z-[2]"
         right={
           urlMode ? (
             <span className="text-[var(--accent)] font-bold">

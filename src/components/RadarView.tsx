@@ -1,4 +1,11 @@
-import { useEffect, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type RefObject,
+} from "react";
 import type {
   DifficultyLevel,
   LanguageFilter,
@@ -95,17 +102,32 @@ export function RadarView({
   const [showDiscarded, setShowDiscarded] = useState(false);
   const [selectedCompare, setSelectedCompare] = useState<MaterialCardModel[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [scanRunId, setScanRunId] = useState(0);
+  const [railOffsetY, setRailOffsetY] = useState(0);
+  const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   const approved = response?.approved ?? [];
   const isIdleHero = !loading && !response && !error;
 
   useEffect(() => {
     setSelectedIndex(0);
+    if (response) {
+      setScanRunId((n) => n + 1);
+    }
   }, [response]);
 
   const safeIndex =
     approved.length > 0 ? Math.min(selectedIndex, approved.length - 1) : -1;
   const selectedCard = safeIndex >= 0 ? approved[safeIndex] : null;
+
+  useLayoutEffect(() => {
+    const el = safeIndex >= 0 ? rowRefs.current[safeIndex] : null;
+    if (el) {
+      setRailOffsetY(el.offsetTop + Math.max(0, (el.offsetHeight - 20) / 2));
+    } else {
+      setRailOffsetY(0);
+    }
+  }, [safeIndex, approved.length, scanRunId]);
 
   function isCardSaved(card: MaterialCardModel): boolean {
     return savedUrls.has(card.url) || savedUrls.has(canonicalizeUrl(card.url));
@@ -276,6 +298,7 @@ export function RadarView({
               {/* fzf-style dense aligned list */}
               <BoxFrame
                 title={`resultados (${approved.length})`}
+                typewriterTitle
                 right={
                   <span className="text-[11px] text-[var(--dim)]">
                     j/k navegar · espaço comparar · x raio-x
@@ -285,35 +308,54 @@ export function RadarView({
                 <div
                   role="listbox"
                   aria-label="Resultados filtrados"
-                  className="divide-y divide-[var(--line)]/50 -mx-3.5 -my-1"
+                  className="relative overflow-hidden divide-y divide-[var(--line)]/50 -mx-3.5 -my-1"
                 >
+                  {/* One-shot horizontal scanline sweep when search completes */}
+                  {scanRunId > 0 && (
+                    <div
+                      key={`scan-${scanRunId}`}
+                      aria-hidden="true"
+                      className="animate-list-scan pointer-events-none absolute inset-0 z-10 border-t-2 border-[var(--accent)]"
+                    />
+                  )}
+
+                  {/* Smoothly gliding ▌ selection indicator (GPU transform only) */}
+                  {safeIndex >= 0 && (
+                    <span
+                      aria-hidden="true"
+                      style={{ transform: `translateY(${railOffsetY}px)` }}
+                      className="selection-rail-indicator pointer-events-none absolute left-3 top-0 z-10 text-[13px] leading-[20px] font-bold text-[var(--accent)]"
+                    >
+                      ▌
+                    </span>
+                  )}
+
                   {approved.map((card, index) => {
                     const isSelected = index === safeIndex;
                     const isCmp = selectedCompare.some((c) => c.id === card.id);
                     const cmpDisabled = !isCmp && selectedCompare.length >= 3;
                     const saved = isCardSaved(card);
+                    const staggerIdx = Math.min(index, 14);
+                    const rowStyle = { "--i": staggerIdx } as CSSProperties;
 
                     return (
                       <div
-                        key={card.id}
+                        key={`${scanRunId}-${card.id}`}
+                        ref={(el) => {
+                          rowRefs.current[index] = el;
+                        }}
                         role="option"
                         aria-selected={isSelected}
+                        style={rowStyle}
                         onClick={() => setSelectedIndex(index)}
                         onDoubleClick={() => onOpenCard(card)}
-                        className={`grid grid-cols-[12px_28px_26px_84px_46px_54px_24px_1fr] items-center gap-2 px-3 py-1.5 text-[13px] cursor-pointer transition-colors ${
+                        className={`animate-row-enter grid grid-cols-[12px_28px_26px_84px_46px_54px_24px_1fr] items-center gap-2 px-3 py-1.5 text-[13px] cursor-pointer transition-colors ${
                           isSelected
                             ? "bg-[var(--bg-raised)]"
                             : "hover:bg-[var(--bg-raised)]/60"
                         }`}
                       >
-                        <span
-                          aria-hidden="true"
-                          className={
-                            isSelected
-                              ? "text-[var(--accent)] font-bold"
-                              : "text-transparent"
-                          }
-                        >
+                        <span aria-hidden="true" className="text-transparent">
                           ▌
                         </span>
 
@@ -346,6 +388,7 @@ export function RadarView({
                           value={card.score}
                           blocks={10}
                           showPercent={false}
+                          delayMs={staggerIdx * 28 + 60}
                         />
 
                         <span className="text-[12px] text-[var(--dim)]">

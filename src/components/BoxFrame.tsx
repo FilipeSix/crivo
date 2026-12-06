@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
+import { TypewriterText } from "./TypewriterText";
 
 interface BoxFrameProps {
   title: string;
   right?: ReactNode;
   active?: boolean;
   raised?: boolean;
+  typewriterTitle?: boolean;
   className?: string;
   children: ReactNode;
 }
@@ -20,6 +22,7 @@ export function BoxFrame({
   right,
   active = false,
   raised = false,
+  typewriterTitle = false,
   className = "",
   children,
 }: BoxFrameProps) {
@@ -35,7 +38,15 @@ export function BoxFrame({
           ┌─
         </span>
         <span className="px-1.5 text-[var(--fg)] font-bold shrink-0">
-          {title}
+          {typewriterTitle ? (
+            <TypewriterText
+              text={title}
+              surface={raised ? "raised" : "bg"}
+              durationMs={320}
+            />
+          ) : (
+            title
+          )}
         </span>
         <span
           aria-hidden="true"

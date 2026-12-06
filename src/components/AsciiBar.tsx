@@ -1,3 +1,5 @@
+import type { CSSProperties } from "react";
+
 interface AsciiBarProps {
   value: number;
   max?: number;
@@ -5,6 +7,8 @@ interface AsciiBarProps {
   showPercent?: boolean;
   label?: string;
   tone?: "auto" | "emerald" | "amber" | "cyan";
+  animate?: boolean;
+  delayMs?: number;
 }
 
 export function AsciiBar({
@@ -14,6 +18,8 @@ export function AsciiBar({
   showPercent = true,
   label,
   tone = "auto",
+  animate = true,
+  delayMs = 0,
 }: AsciiBarProps) {
   const ratio = max <= 0 ? 0 : Math.max(0, Math.min(1, value / max));
   const filled = Math.round(ratio * blocks);
@@ -31,12 +37,25 @@ export function AsciiBar({
             ? "text-[var(--warn)]"
             : "text-[var(--err)]";
 
+  const barStyle = animate
+    ? ({ "--bar-delay": `${delayMs}ms` } as CSSProperties)
+    : undefined;
+
   return (
     <span className="inline-flex items-center gap-1.5 text-[12px] tabular-nums">
       {label && <span className="text-[var(--dim)]">{label}</span>}
       <span className="inline-flex items-center">
-        <span className={colorClass}>{"█".repeat(filled)}</span>
-        <span className="text-[var(--line)]">{"░".repeat(empty)}</span>
+        {filled > 0 && (
+          <span
+            style={barStyle}
+            className={`${colorClass} ${animate ? "animate-bar-fill" : ""}`}
+          >
+            {"█".repeat(filled)}
+          </span>
+        )}
+        {empty > 0 && (
+          <span className="text-[var(--line)]">{"░".repeat(empty)}</span>
+        )}
       </span>
       {showPercent && (
         <span className={`${colorClass} min-w-[3.2ch] text-right`}>
