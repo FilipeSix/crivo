@@ -92,4 +92,66 @@ describe("SearchBar & TelemetryConsole", () => {
     expect(screen.getByText(/4 PDFs inspecionados/i)).toBeInTheDocument();
     expect(screen.getByText(/60%/)).toBeInTheDocument();
   });
+
+  it("expands collapsible --foco input and includes mustHave in search request", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+
+    render(
+      <SearchBar
+        loading={false}
+        onSearch={onSearch}
+        onInspectUrl={vi.fn()}
+      />
+    );
+
+    expect(
+      screen.queryByPlaceholderText(/o que não pode faltar/i)
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /\+ --foco/i }));
+    const focusInput = screen.getByPlaceholderText(/o que não pode faltar/i);
+    await user.type(focusInput, "HNSW");
+
+    const mainInput = screen.getByPlaceholderText(/o que você quer aprender/i);
+    await user.type(mainInput, "vector database");
+    await user.click(screen.getByRole("button", { name: /filtrar/i }));
+
+    expect(onSearch).toHaveBeenCalledWith({
+      query: "vector database",
+      mustHave: "HNSW",
+      formats: [],
+      language: "both",
+      level: "any",
+    });
+  });
+
+  it("collapses telemetry to a 1-line ribbon when finished and expands on [ver log]", async () => {
+    const user = userEvent.setup();
+    const events: TelemetryEvent[] = [
+      {
+        sourceId: "youtube",
+        status: "ok",
+        message: "3 vídeos validados",
+        progress: 100,
+        timestampMs: 1200,
+      },
+    ];
+
+    render(
+      <TelemetryConsole
+        events={events}
+        active={false}
+        summary={{ approvedCount: 5, discardedCount: 2, elapsedMs: 2400 }}
+      />
+    );
+
+    expect(
+      screen.getByText(/5 materiais filtrados em 2\.4s/i)
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/3 vídeos validados/i)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /\[ver log\]/i }));
+    expect(screen.getByText(/3 vídeos validados/i)).toBeInTheDocument();
+  });
 });

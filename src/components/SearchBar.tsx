@@ -18,24 +18,24 @@ interface SearchBarProps {
   ) => void;
 }
 
-const FORMAT_OPTIONS: { id: MaterialFormat; tag: string; label: string }[] = [
-  { id: "video", tag: "VID", label: "Vídeos" },
-  { id: "pdf", tag: "PDF", label: "PDFs" },
-  { id: "guide", tag: "DOC", label: "Guias" },
-  { id: "course", tag: "CRS", label: "Cursos" },
+const FORMAT_OPTIONS: { id: MaterialFormat; label: string }[] = [
+  { id: "video", label: "Vídeos" },
+  { id: "pdf", label: "PDFs" },
+  { id: "guide", label: "Guias" },
+  { id: "course", label: "Cursos" },
 ];
 
 const LANG_OPTIONS: { id: LanguageFilter; label: string }[] = [
-  { id: "both", label: "PT+EN" },
-  { id: "pt", label: "SÓ PT" },
-  { id: "en", label: "SÓ EN" },
+  { id: "both", label: "PT + EN" },
+  { id: "pt", label: "PT" },
+  { id: "en", label: "EN" },
 ];
 
 const LEVEL_OPTIONS: { id: DifficultyLevel; label: string }[] = [
-  { id: "any", label: "QUALQUER" },
-  { id: "beginner", label: "INICIANTE" },
-  { id: "intermediate", label: "INTERMED" },
-  { id: "advanced", label: "AVANÇADO" },
+  { id: "any", label: "Qualquer nível" },
+  { id: "beginner", label: "Iniciante" },
+  { id: "intermediate", label: "Intermediário" },
+  { id: "advanced", label: "Avançado" },
 ];
 
 export function isDirectUrl(value: string): boolean {
@@ -51,11 +51,13 @@ export function SearchBar({
 }: SearchBarProps) {
   const [query, setQuery] = useState("");
   const [mustHave, setMustHave] = useState("");
+  const [showFocus, setShowFocus] = useState(false);
   const [selectedFormats, setSelectedFormats] = useState<MaterialFormat[]>([]);
   const [language, setLanguage] = useState<LanguageFilter>("both");
   const [level, setLevel] = useState<DifficultyLevel>("any");
 
   const urlMode = isDirectUrl(query);
+  const focusVisible = showFocus || mustHave.trim().length > 0;
 
   function toggleFormat(fmt: MaterialFormat) {
     setSelectedFormats((prev) =>
@@ -85,154 +87,185 @@ export function SearchBar({
   return (
     <form
       onSubmit={handleSubmit}
-      className={`tui-panel relative overflow-hidden transition-colors ${
+      className={`crivo-command-box relative overflow-hidden ${
         loading ? "tui-panel-active" : ""
       }`}
     >
-      {/* Top ASCII Window Title Bar */}
-      <div className="flex items-center justify-between px-4 py-2 border-b border-[#242B35] bg-[#0D1014] text-[11px] text-[#8B949E]">
-        <div className="flex items-center gap-2">
-          <span className="text-[#34D399]">┌─</span>
-          <span className="text-[#E6EDF3] font-semibold">crivo://radar</span>
-          <span className="text-[#4B5563]">::</span>
-          <span>motor determinístico · zero API paga</span>
+      {/* Subtle Terminal Prompt Chrome */}
+      <div className="flex items-center justify-between px-4 py-2 border-b border-white/[0.06] text-[11px]">
+        <div className="flex items-center gap-2 font-mono-tui">
+          <span className="text-[#34D399]">crivo</span>
+          <span className="text-[#5C6573]">›</span>
+          <span className="text-[#9BA3B0]">radar</span>
         </div>
+
         {urlMode ? (
-          <span className="px-2 py-0.5 text-[10px] font-bold bg-[#38BDF8]/15 border border-[#38BDF8]/50 text-[#38BDF8]">
-            [MODO LINK DIRETO]
+          <span className="font-mono-tui px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#38BDF8]/12 border border-[#38BDF8]/35 text-[#38BDF8]">
+            MODO LINK DIRETO
           </span>
         ) : (
-          <span className="text-[10px] text-[#6E7681]">
-            cole um link ou digite um tema
+          <span className="text-[11px] text-[#5C6573] font-prose">
+            Digite um tema ou cole uma URL para Raio-X
           </span>
         )}
       </div>
 
-      {/* Main Prompt Input */}
-      <div className="p-4 space-y-3">
-        <div className="flex items-center gap-3 bg-[#0A0C0E] border border-[#242B35] focus-within:border-[#34D399]/70 px-3.5 py-2.5 transition-colors">
-          <span className="text-[#34D399] font-bold select-none shrink-0">&gt;</span>
-          <input
-            ref={inputRef}
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="O que você quer aprender hoje? (ou cole uma URL para Raio-X direto)"
-            className="w-full bg-transparent text-sm text-[#E6EDF3] placeholder-[#525D6B] focus:outline-none"
-            disabled={loading}
+      {/* Main Spacious Command Input */}
+      <div className="px-4 py-3.5 flex items-center gap-3">
+        <span
+          aria-hidden="true"
+          className="font-mono-tui text-base font-bold text-[#34D399] select-none shrink-0"
+        >
+          ›
+        </span>
+        <input
+          ref={inputRef}
+          type="text"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="O que você quer aprender hoje? (ou cole uma URL para Raio-X direto)"
+          className="w-full bg-transparent text-[15px] text-[#EEF2F6] placeholder-[#5C6573] font-prose focus:outline-none"
+          disabled={loading}
+        />
+        {!query && !loading && (
+          <span
+            aria-hidden="true"
+            className="inline-block w-2 h-4 rounded-[1px] bg-[#34D399]/80 animate-cursor shrink-0"
           />
-          {!query && (
-            <span
-              aria-hidden="true"
-              className="inline-block w-2 h-4 bg-[#34D399] animate-cursor shrink-0"
-            />
-          )}
-          <button
-            type="submit"
-            disabled={loading || !query.trim()}
-            className="shrink-0 px-4 py-1.5 text-xs font-bold tracking-wider uppercase border border-[#34D399] bg-[#34D399]/15 text-[#34D399] hover:bg-[#34D399] hover:text-[#0A0C0E] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
-          >
-            {loading
-              ? "VARRENDO..."
-              : urlMode
-                ? "INSPECIONAR"
-                : "FILTRAR"}
-          </button>
-        </div>
+        )}
+        <button
+          type="submit"
+          disabled={loading || !query.trim()}
+          className={`shrink-0 px-4 py-2 rounded-lg font-mono-tui text-xs font-semibold tracking-wide transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+            urlMode
+              ? "bg-[#38BDF8] text-[#080A0D] hover:bg-[#7DD3FC]"
+              : "bg-[#34D399] text-[#080A0D] hover:bg-[#4ADE80]"
+          }`}
+        >
+          {loading ? "VARRENDO..." : urlMode ? "INSPECIONAR" : "FILTRAR"}
+        </button>
+      </div>
 
-        {/* Optional Focus ("O que não pode faltar?") */}
-        <div className="flex items-center gap-2.5 bg-[#0C0F13] border border-[#1E252F] px-3 py-1.5 text-xs">
-          <span className="text-[#6E7681] shrink-0">--foco</span>
+      {/* Collapsible --foco Secondary Input */}
+      {focusVisible && (
+        <div className="mx-4 mb-3 flex items-center gap-2.5 px-3 py-2 rounded-lg bg-[#090C10] border border-white/[0.07] focus-within:border-[#34D399]/40 text-xs">
+          <span className="font-mono-tui text-[11px] text-[#34D399] shrink-0">
+            --foco
+          </span>
           <input
             type="text"
             value={mustHave}
             onChange={(e) => setMustHave(e.target.value)}
-            placeholder="O que não pode faltar? (opcional — ex: exemplos em código, exercícios, HNSW)"
-            className="w-full bg-transparent text-xs text-[#C9D1D9] placeholder-[#4B5563] focus:outline-none"
+            placeholder="O que não pode faltar? (ex: exemplos em código, HNSW, exercícios)"
+            className="w-full bg-transparent text-xs text-[#EEF2F6] placeholder-[#5C6573] font-prose focus:outline-none"
             disabled={loading}
           />
+          <button
+            type="button"
+            onClick={() => {
+              setMustHave("");
+              setShowFocus(false);
+            }}
+            aria-label="Fechar filtro --foco"
+            className="font-mono-tui text-[11px] text-[#5C6573] hover:text-[#EEF2F6] px-1 cursor-pointer"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      {/* Quiet, Uncluttered Filter Ribbon */}
+      <div className="px-4 py-2.5 border-t border-white/[0.06] bg-white/[0.015] flex flex-wrap items-center justify-between gap-2.5 text-xs">
+        {/* Format Segmented Group */}
+        <div
+          role="group"
+          aria-label="Formato"
+          className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-lg bg-[#080A0D] border border-white/[0.06]"
+        >
+          <button
+            type="button"
+            onClick={() => setSelectedFormats([])}
+            className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+              selectedFormats.length === 0
+                ? "bg-[#171E28] text-[#34D399]"
+                : "text-[#9BA3B0] hover:text-[#EEF2F6]"
+            }`}
+          >
+            Todos
+          </button>
+          {FORMAT_OPTIONS.map((opt) => {
+            const active = selectedFormats.includes(opt.id);
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => toggleFormat(opt.id)}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                  active
+                    ? "bg-[#171E28] text-[#34D399]"
+                    : "text-[#9BA3B0] hover:text-[#EEF2F6]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
         </div>
 
-        {/* Filter Pills Row */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-[11px]">
-          {/* Formats */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[#6E7681] mr-1">FMT:</span>
-            <button
-              type="button"
-              onClick={() => setSelectedFormats([])}
-              className={`px-2 py-0.5 border cursor-pointer transition-colors ${
-                selectedFormats.length === 0
-                  ? "border-[#34D399] bg-[#34D399]/15 text-[#34D399]"
-                  : "border-[#242B35] text-[#8B949E] hover:text-[#E6EDF3]"
-              }`}
-            >
-              [ALL]
-            </button>
-            {FORMAT_OPTIONS.map((opt) => {
-              const active = selectedFormats.includes(opt.id);
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => toggleFormat(opt.id)}
-                  title={opt.label}
-                  className={`px-2 py-0.5 border cursor-pointer transition-colors ${
-                    active
-                      ? "border-[#34D399] bg-[#34D399]/15 text-[#34D399]"
-                      : "border-[#242B35] text-[#8B949E] hover:text-[#E6EDF3]"
-                  }`}
-                >
-                  [{opt.tag}]
-                </button>
-              );
-            })}
+        {/* Language, Level & --foco Toggle */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="Idioma"
+            className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-[#080A0D] border border-white/[0.06]"
+          >
+            {LANG_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setLanguage(opt.id)}
+                className={`px-2 py-1 rounded-md font-mono-tui text-[11px] transition-colors cursor-pointer ${
+                  language === opt.id
+                    ? "bg-[#171E28] text-[#38BDF8]"
+                    : "text-[#9BA3B0] hover:text-[#EEF2F6]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
 
-          {/* Language & Level */}
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-1">
-              <span className="text-[#6E7681] mr-1">LANG:</span>
-              {LANG_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setLanguage(opt.id)}
-                  className={`px-2 py-0.5 border cursor-pointer transition-colors ${
-                    language === opt.id
-                      ? "border-[#38BDF8] bg-[#38BDF8]/15 text-[#38BDF8]"
-                      : "border-[#242B35] text-[#8B949E] hover:text-[#E6EDF3]"
-                  }`}
-                >
-                  [{opt.label}]
-                </button>
-              ))}
-            </div>
+          <select
+            aria-label="Nível de dificuldade"
+            value={level}
+            onChange={(e) => setLevel(e.target.value as DifficultyLevel)}
+            className="px-2.5 py-1 rounded-lg bg-[#080A0D] border border-white/[0.06] text-[11px] text-[#9BA3B0] hover:border-white/[0.14] focus:border-[#34D399]/50 focus:outline-none cursor-pointer"
+          >
+            {LEVEL_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id} className="bg-[#0E1217]">
+                {opt.label}
+              </option>
+            ))}
+          </select>
 
-            <div className="flex items-center gap-1">
-              <span className="text-[#6E7681] mr-1">LVL:</span>
-              {LEVEL_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setLevel(opt.id)}
-                  className={`px-2 py-0.5 border cursor-pointer transition-colors ${
-                    level === opt.id
-                      ? "border-[#F59E0B] bg-[#F59E0B]/15 text-[#F59E0B]"
-                      : "border-[#242B35] text-[#8B949E] hover:text-[#E6EDF3]"
-                  }`}
-                >
-                  [{opt.label}]
-                </button>
-              ))}
-            </div>
-          </div>
+          <button
+            type="button"
+            onClick={() => setShowFocus((s) => !s)}
+            aria-expanded={focusVisible}
+            className={`px-2.5 py-1 rounded-lg font-mono-tui text-[11px] border transition-colors cursor-pointer ${
+              focusVisible
+                ? "border-[#34D399]/40 bg-[#34D399]/10 text-[#34D399]"
+                : "border-white/[0.06] bg-[#080A0D] text-[#9BA3B0] hover:text-[#EEF2F6] hover:border-white/[0.14]"
+            }`}
+          >
+            {focusVisible ? "--foco" : "+ --foco"}
+          </button>
         </div>
       </div>
 
-      {/* Active Scan Sweep Bar */}
+      {/* Active Scan Phosphor Sweep */}
       {loading && (
-        <div className="h-[2px] w-full bg-[#161B22] overflow-hidden relative">
+        <div className="h-[2px] w-full bg-[#131820] overflow-hidden relative">
           <div className="h-full w-1/3 bg-gradient-to-r from-transparent via-[#34D399] to-transparent animate-scan-sweep" />
         </div>
       )}

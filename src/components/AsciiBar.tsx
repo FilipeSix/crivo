@@ -29,18 +29,26 @@ export function AsciiBar({
           ? "text-[#38BDF8]"
           : pct >= 75
             ? "text-[#34D399]"
-            : pct >= 50
+            : pct >= 55
               ? "text-[#F59E0B]"
               : "text-[#FB7185]";
 
   return (
-    <span className="inline-flex items-center gap-1.5 font-mono-tui text-xs tabular-nums">
-      {label && <span className="text-[#8B949E]">{label}</span>}
-      <span className="text-[#4B5563]">[</span>
-      <span className={`${colorClass} tracking-tighter`}>{"█".repeat(filled)}</span>
-      <span className="text-[#262E3A] tracking-tighter">{"░".repeat(empty)}</span>
-      <span className="text-[#4B5563]">]</span>
-      {showPercent && <span className={`${colorClass} font-semibold min-w-[3ch]`}>{pct}%</span>}
+    <span className="inline-flex items-center gap-1.5 font-mono-tui text-[11px] tabular-nums">
+      {label && <span className="text-[#9BA3B0]">{label}</span>}
+      <span className="text-[#5C6573]/70 select-none">[</span>
+      <span className={`${colorClass} tracking-[-0.08em]`}>
+        {"█".repeat(filled)}
+      </span>
+      <span className="text-white/10 tracking-[-0.08em]">
+        {"░".repeat(empty)}
+      </span>
+      <span className="text-[#5C6573]/70 select-none">]</span>
+      {showPercent && (
+        <span className={`${colorClass} font-medium min-w-[3.2ch] text-right`}>
+          {pct}%
+        </span>
+      )}
     </span>
   );
 }

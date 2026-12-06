@@ -135,7 +135,7 @@ where
 
             let res = tokio::time::timeout(
                 Duration::from_secs(10),
-                adapter.search(&queries, 6),
+                adapter.search(&queries, 8),
             )
             .await;
 
@@ -213,7 +213,7 @@ where
                 continue;
             }
             kept.push(cand);
-            if kept.len() >= 5 {
+            if kept.len() >= 7 {
                 break;
             }
         }

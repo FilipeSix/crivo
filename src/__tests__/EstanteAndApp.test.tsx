@@ -116,8 +116,8 @@ describe("EstanteView & App", () => {
     expect(screen.getByText("PostgreSQL Indexes")).toBeInTheDocument();
     expect(screen.getByText("1/1")).toBeInTheDocument();
 
-    // Filter by status CONCLUÍDO
-    await user.click(screen.getByRole("button", { name: /\[CONCLUÍDO\]/i }));
+    // Filter by status Concluído
+    await user.click(screen.getByRole("button", { name: /^concluído$/i }));
     expect(screen.getByText("The Rust Book")).toBeInTheDocument();
     expect(screen.queryByText("PostgreSQL Indexes")).not.toBeInTheDocument();
   });

@@ -32,9 +32,9 @@ interface RadarViewProps {
 }
 
 const SAMPLE_TOPICS = [
+  "matemática para programação",
   "banco de dados vetorial na prática",
   "rust async tokio fundamentos",
-  "redes neurais transformers explicação",
 ];
 
 function canonicalizeUrl(raw: string): string {
@@ -64,6 +64,8 @@ export function RadarView({
   const [showDiscarded, setShowDiscarded] = useState(false);
   const [selectedCompare, setSelectedCompare] = useState<MaterialCardModel[]>([]);
 
+  const isIdleHero = !loading && !response && !error;
+
   function handleToggleCompare(card: MaterialCardModel) {
     setSelectedCompare((prev) => {
       const exists = prev.some((c) => c.id === card.id);
@@ -74,7 +76,29 @@ export function RadarView({
   }
 
   return (
-    <div className="space-y-5 pb-20">
+    <div
+      className={
+        isIdleHero
+          ? "max-w-3xl mx-auto pt-10 md:pt-16 pb-16 space-y-8"
+          : "space-y-5 pb-20"
+      }
+    >
+      {/* Hero Header when Idle */}
+      {isIdleHero && (
+        <header className="text-center space-y-3.5">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#34D399]/10 border border-[#34D399]/20 font-mono-tui text-[11px] text-[#34D399]">
+            <span aria-hidden="true">◈</span>
+            <span>CRIVO // CURADORIA DETERMINÍSTICA</span>
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#EEF2F6] font-prose">
+            Encontre material que realmente ensina.
+          </h1>
+          <p className="text-sm text-[#9BA3B0] font-prose max-w-xl mx-auto leading-relaxed">
+            Varredura paralela em vídeos, papers, repositórios e guias técnicos — sem API paga e sem ruído de SEO.
+          </p>
+        </header>
+      )}
+
       <SearchBar
         loading={loading}
         inputRef={searchInputRef}
@@ -90,36 +114,11 @@ export function RadarView({
         }}
       />
 
-      <TelemetryConsole events={events} active={loading} />
-
-      {error && (
-        <div className="p-3.5 border border-[#FB7185]/50 bg-[#FB7185]/10 text-xs text-[#FB7185]">
-          [ERRO] {error}
-        </div>
-      )}
-
-      {response && response.warnings.length > 0 && (
-        <div className="p-3 border border-[#F59E0B]/40 bg-[#F59E0B]/10 text-xs text-[#F59E0B] space-y-1">
-          {response.warnings.map((w, i) => (
-            <div key={i}>⚠ {w}</div>
-          ))}
-        </div>
-      )}
-
-      {/* Empty Welcome Screen */}
-      {!loading && !response && !error && (
-        <div className="tui-panel p-6 text-center space-y-4">
-          <pre className="inline-block text-left text-[11px] leading-snug text-[#34D399]/80">
-{`┌─────────────────────────────────────────────────────────┐
-│  [RADAR PRONTO]                                         │
-│  • Busca paralela em YouTube, arXiv, OpenAlex, GitHub,  │
-│    Hacker News, Wikipedia e dev.to (PT + EN)            │
-│  • Inspeção real de conteúdo, transcrições e PDFs       │
-│  • Zero API paga · Estante local em SQLite              │
-└─────────────────────────────────────────────────────────┘`}
-          </pre>
+      {/* Quick-Start Chips & Minimal Architecture Strip when Idle */}
+      {isIdleHero && (
+        <div className="space-y-8">
           <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
-            <span className="text-[#6E7681]">Experimente:</span>
+            <span className="text-[#5C6573] font-prose mr-1">Experimente:</span>
             {SAMPLE_TOPICS.map((topic) => (
               <button
                 key={topic}
@@ -133,46 +132,103 @@ export function RadarView({
                     level: "any",
                   })
                 }
-                className="px-2.5 py-1 border border-[#242B35] bg-[#0A0C0E] text-[#C9D1D9] hover:border-[#34D399] hover:text-[#34D399] cursor-pointer transition-colors"
+                className="px-3 py-1.5 rounded-lg border border-white/[0.08] bg-[#0E1217] text-[#C8D0DC] hover:border-[#34D399]/45 hover:text-[#34D399] hover:bg-[#34D399]/6 font-mono-tui text-[11px] cursor-pointer transition-colors"
               >
-                &gt; {topic}
+                › {topic}
               </button>
             ))}
           </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+            <div className="p-4 rounded-xl bg-[#0C1015]/80 border border-white/[0.06] space-y-1.5">
+              <div className="font-mono-tui text-[11px] text-[#34D399]">
+                [01] Varredura paralela
+              </div>
+              <p className="text-xs text-[#9BA3B0] font-prose leading-relaxed">
+                YouTube, arXiv, OpenAlex, GitHub, Hacker News, Wikipedia e dev.to em PT e EN.
+              </p>
+            </div>
+            <div className="p-4 rounded-xl bg-[#0C1015]/80 border border-white/[0.06] space-y-1.5">
+              <div className="font-mono-tui text-[11px] text-[#38BDF8]">
+                [02] Inspeção real
+              </div>
+              <p className="text-xs text-[#9BA3B0] font-prose leading-relaxed">
+                Lê transcrições, PDFs e estrutura real do conteúdo antes de pontuar de 0 a 100.
+              </p>
+            </div>
+            <div className="p-4 rounded-xl bg-[#0C1015]/80 border border-white/[0.06] space-y-1.5">
+              <div className="font-mono-tui text-[11px] text-[#F59E0B]">
+                [03] Estante &amp; IA 1-clique
+              </div>
+              <p className="text-xs text-[#9BA3B0] font-prose leading-relaxed">
+                Salve localmente em SQLite e leve o material limpo para qualquer IA gratuita.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <TelemetryConsole
+        events={events}
+        active={loading}
+        summary={
+          response
+            ? {
+                approvedCount: response.approved.length,
+                discardedCount: response.discarded.length,
+                elapsedMs: response.elapsedMs,
+              }
+            : null
+        }
+      />
+
+      {error && (
+        <div className="p-4 rounded-xl border border-[#FB7185]/35 bg-[#FB7185]/8 text-xs text-[#FB7185] font-mono-tui">
+          [ERRO] {error}
+        </div>
+      )}
+
+      {response && response.warnings.length > 0 && (
+        <div className="p-3.5 rounded-xl border border-[#F59E0B]/30 bg-[#F59E0B]/8 text-xs text-[#F59E0B] space-y-1 font-prose">
+          {response.warnings.map((w, i) => (
+            <div key={i}>⚠ {w}</div>
+          ))}
         </div>
       )}
 
       {/* Results Header & Approved Grid */}
       {response && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#8B949E] border-b border-[#1D232C] pb-2">
-            <div className="flex items-center gap-2">
-              <span className="text-[#34D399] font-bold">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#9BA3B0] pb-1">
+            <div className="flex items-center gap-2 font-mono-tui text-[11px]">
+              <span className="text-[#34D399] font-semibold">
                 {response.approved.length} APROVADOS
               </span>
-              <span>·</span>
+              <span className="text-[#5C6573]">·</span>
               <span>{response.discarded.length} descartados</span>
-              <span>·</span>
-              <span>{(response.elapsedMs / 1000).toFixed(1)}s</span>
+              <span className="text-[#5C6573]">·</span>
+              <span className="tabular-nums">
+                {(response.elapsedMs / 1000).toFixed(1)}s
+              </span>
             </div>
             {response.expandedQueries.length > 1 && (
-              <div className="text-[11px] text-[#6E7681]">
+              <div className="font-mono-tui text-[11px] text-[#5C6573]">
                 PT↔EN: {response.expandedQueries.join(" | ")}
               </div>
             )}
           </div>
 
           {response.approved.length === 0 ? (
-            <div className="tui-panel p-6 text-center text-xs text-[#8B949E] space-y-2">
-              <div className="text-[#F59E0B] font-bold">
+            <div className="tui-panel p-8 text-center text-xs text-[#9BA3B0] space-y-2">
+              <div className="font-mono-tui text-[#F59E0B] font-semibold">
                 [NENHUM MATERIAL PASSOU NO CRIVO]
               </div>
-              <p>
+              <p className="font-prose">
                 Tente simplificar o termo de busca, ativar PT+EN ou conferir os itens descartados abaixo.
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {response.approved.map((card, index) => (
                 <MaterialCard
                   key={card.id}
@@ -182,7 +238,9 @@ export function RadarView({
                     savedUrls.has(card.url) ||
                     savedUrls.has(canonicalizeUrl(card.url))
                   }
-                  isSelectedForCompare={selectedCompare.some((c) => c.id === card.id)}
+                  isSelectedForCompare={selectedCompare.some(
+                    (c) => c.id === card.id
+                  )}
                   compareDisabled={selectedCompare.length >= 3}
                   onToggleCompare={handleToggleCompare}
                   onOpenDetail={onOpenCard}
@@ -195,33 +253,36 @@ export function RadarView({
 
           {/* Discarded Section */}
           {response.discarded.length > 0 && (
-            <div className="tui-panel">
+            <div className="tui-panel overflow-hidden">
               <button
                 type="button"
                 onClick={() => setShowDiscarded((s) => !s)}
-                className="w-full flex items-center justify-between px-4 py-2.5 text-xs text-[#8B949E] hover:text-[#E6EDF3] cursor-pointer"
+                className="w-full flex items-center justify-between px-4 py-3 text-xs text-[#9BA3B0] hover:text-[#EEF2F6] transition-colors cursor-pointer"
               >
-                <span>
-                  {showDiscarded ? "▾" : "▸"} Descartados pelo filtro ({response.discarded.length})
+                <span className="font-prose font-medium">
+                  {showDiscarded ? "▾" : "▸"} Descartados pelo filtro (
+                  {response.discarded.length})
                 </span>
-                <span className="text-[11px] text-[#6E7681]">
+                <span className="font-mono-tui text-[11px] text-[#5C6573]">
                   transparência do crivo
                 </span>
               </button>
               {showDiscarded && (
-                <div className="border-t border-[#1E252F] divide-y divide-[#1A2029]">
+                <div className="border-t border-white/[0.06] divide-y divide-white/[0.05]">
                   {response.discarded.map((d, i) => (
                     <div
                       key={`${d.url}-${i}`}
-                      className="px-4 py-2.5 flex items-center justify-between gap-4 text-xs"
+                      className="px-4 py-3 flex items-center justify-between gap-4 text-xs"
                     >
-                      <div className="min-w-0">
-                        <div className="text-[#8B949E] truncate">{d.title}</div>
-                        <div className="text-[11px] text-[#F59E0B]/85">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="text-[#C8D0DC] truncate font-prose">
+                          {d.title}
+                        </div>
+                        <div className="text-[11px] text-[#F59E0B]/85 font-prose">
                           motivo: {d.reason}
                         </div>
                       </div>
-                      <span className="shrink-0 text-[#6E7681] font-bold">
+                      <span className="shrink-0 font-mono-tui text-[#5C6573] font-semibold tabular-nums">
                         {d.score}/100
                       </span>
                     </div>
@@ -235,23 +296,23 @@ export function RadarView({
 
       {/* Floating Compare Bar */}
       {selectedCompare.length >= 2 && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 bg-[#0D1117] border border-[#34D399] shadow-2xl flex items-center gap-4 text-xs">
-          <span className="text-[#C9D1D9]">
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-xl bg-[#0E1319]/95 backdrop-blur-md border border-[#34D399]/50 shadow-2xl flex items-center gap-4 text-xs">
+          <span className="text-[#EEF2F6] font-prose">
             {selectedCompare.length} materiais selecionados
           </span>
           <button
             type="button"
             onClick={() => onCompareWithAi(selectedCompare)}
-            className="px-3 py-1 font-bold bg-[#34D399] text-[#0A0C0E] hover:bg-[#10B981] cursor-pointer"
+            className="px-3.5 py-1.5 rounded-lg font-mono-tui font-semibold bg-[#34D399] text-[#080A0D] hover:bg-[#4ADE80] transition-colors cursor-pointer"
           >
             ⚡ COMPARAR COM IA ({selectedCompare.length})
           </button>
           <button
             type="button"
             onClick={() => setSelectedCompare([])}
-            className="text-[#8B949E] hover:text-[#E6EDF3] cursor-pointer"
+            className="text-[#9BA3B0] hover:text-[#EEF2F6] font-mono-tui cursor-pointer"
           >
-            [limpar]
+            limpar
           </button>
         </div>
       )}

@@ -9,10 +9,226 @@ use crate::models::{InspectedContent, MaterialFormat, RawCandidate};
 use crate::sources::{
     is_safe_http_url, AdapterSearchOutput, SearchQuerySet, SourceAdapter, SourceError,
 };
-use crate::text::detect_language;
+use crate::text::{detect_language, extract_concepts, fold_accents, tokenize_words};
 
 pub const MAX_PDF_BYTES: usize = 5 * 1024 * 1024;
 const MAX_PDF_PAGES: usize = 8;
+
+fn strip_level_suffixes(query: &str) -> String {
+    let mut s = query.trim().to_string();
+    for suffix in [
+        " tutorial iniciante",
+        " guia pratico",
+        " aprofundado arquitetura",
+        " beginner tutorial",
+        " practical guide",
+        " deep dive internals",
+    ] {
+        if let Some(stripped) = s.strip_suffix(suffix) {
+            s = stripped.trim().to_string();
+        }
+    }
+    s
+}
+
+fn is_research_query(query: &str) -> bool {
+    let norm = fold_accents(query);
+    [
+        "paper", "papers", "artigo", "artigos", "cientifico", "pesquisa", "research",
+        "theorem", "teorema", "arxiv", "proof", "neural", "transformer", "transformers",
+        "machine learning", "aprendizado de maquina", "deep learning", "nlp", "compiler",
+        "compilador", "distributed", "distribuido", "cryptography", "criptografia",
+        "algorithm", "algoritmo", "complexity", "complexidade",
+    ]
+    .iter()
+    .any(|m| norm.contains(m))
+}
+
+fn candidate_matches_query_core(cand: &RawCandidate, query: &str) -> bool {
+    let core = extract_concepts(&strip_level_suffixes(query), None);
+    if core.is_empty() {
+        return true;
+    }
+    let hay = fold_accents(&format!("{} {}", cand.title, cand.snippet));
+    let words = tokenize_words(&hay);
+    let hits = core
+        .iter()
+        .filter(|tok| {
+            let root = if tok.len() >= 5 { &tok[..5] } else { tok.as_str() };
+            words.iter().any(|w| *w == tok.as_str() || w.starts_with(root))
+        })
+        .count();
+    if core.len() >= 2 {
+        hits >= 2
+    } else {
+        hits >= 1
+    }
+}
+
+fn is_clean_subject(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.len() < 3 || trimmed.len() > 55 {
+        return false;
+    }
+    let first = trimmed.chars().next().unwrap_or('0');
+    if first.is_ascii_digit() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    !lower.starts_with("qa")
+        && !lower.starts_with("qa7")
+        && !lower.contains("accessible book")
+        && !lower.contains("protected daisy")
+        && !lower.contains("in library")
+}
+
+fn extract_openlibrary_text(val: Option<&Value>) -> String {
+    let Some(v) = val else {
+        return String::new();
+    };
+    if let Some(s) = v.as_str() {
+        return s.trim().to_string();
+    }
+    if let Some(s) = v.get("value").and_then(Value::as_str) {
+        return s.trim().to_string();
+    }
+    if let Some(arr) = v.as_array() {
+        for item in arr {
+            if let Some(s) = item.as_str() {
+                if !s.trim().is_empty() {
+                    return s.trim().to_string();
+                }
+            } else if let Some(s) = item.get("value").and_then(Value::as_str) {
+                if !s.trim().is_empty() {
+                    return s.trim().to_string();
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+pub fn parse_open_library_json(raw_json: &str) -> Vec<RawCandidate> {
+    let Ok(val) = serde_json::from_str::<Value>(raw_json) else {
+        return vec![];
+    };
+    let Some(docs) = val.get("docs").and_then(Value::as_array) else {
+        return vec![];
+    };
+
+    let mut out = Vec::new();
+    for doc in docs {
+        let Some(title) = doc.get("title").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(key) = doc.get("key").and_then(Value::as_str) else {
+            continue;
+        };
+        if !key.starts_with("/works/") {
+            continue;
+        }
+
+        let ebook_access = doc
+            .get("ebook_access")
+            .and_then(Value::as_str)
+            .unwrap_or("no_ebook");
+        let ia_id = doc
+            .get("ia")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.first())
+            .and_then(Value::as_str);
+
+        let is_public = ebook_access == "public";
+        let is_borrowable = ebook_access == "borrowable";
+        let is_free = is_public || is_borrowable;
+
+        let url = if is_public {
+            if let Some(ia) = ia_id {
+                format!("https://archive.org/details/{}", ia)
+            } else {
+                format!("https://openlibrary.org{}", key)
+            }
+        } else {
+            format!("https://openlibrary.org{}", key)
+        };
+
+        let authors: Vec<&str> = doc
+            .get("author_name")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .take(2)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let author_or_channel = if authors.is_empty() {
+            None
+        } else {
+            Some(authors.join(", "))
+        };
+
+        let year = doc
+            .get("first_publish_year")
+            .and_then(Value::as_i64)
+            .map(|y| y as i32);
+        let pages = doc
+            .get("number_of_pages_median")
+            .and_then(Value::as_u64)
+            .map(|p| p as u32)
+            .or(Some(280));
+        let editions = doc.get("edition_count").and_then(Value::as_u64).unwrap_or(1);
+
+        let subjects: Vec<String> = doc
+            .get("subject")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .filter(|s| is_clean_subject(s))
+                    .take(6)
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let first_sentence = extract_openlibrary_text(doc.get("first_sentence"));
+        let raw_lang_sample = format!("{} {} {}", title, first_sentence, subjects.join(" "));
+        let mut snippet_parts = Vec::new();
+        if !first_sentence.is_empty() {
+            snippet_parts.push(first_sentence);
+        }
+        if !subjects.is_empty() {
+            snippet_parts.push(format!("Tópicos do livro: {}.", subjects.join(", ")));
+        }
+        if snippet_parts.is_empty() {
+            snippet_parts.push(format!("Livro texto catalogado no acervo Open Library: {}.", title));
+        }
+        let snippet = snippet_parts.join(" ");
+
+        out.push(RawCandidate {
+            url,
+            title: title.to_string(),
+            source_id: "academic".into(),
+            source_label: if is_public {
+                "Internet Archive (Livro)".into()
+            } else {
+                "Open Library (Livro)".into()
+            },
+            format: MaterialFormat::Pdf,
+            author_or_channel,
+            published_year: year,
+            language_hint: Some(detect_language(&raw_lang_sample)),
+            snippet,
+            duration_minutes: None,
+            pages_estimate: pages,
+            engagement_signal: Some((editions * 35).clamp(120, 650)),
+            is_free,
+            extra_url: None,
+        });
+    }
+    out
+}
 
 pub struct AcademicAdapter {
     client: reqwest::Client,
@@ -84,10 +300,43 @@ impl AcademicAdapter {
         Ok(parse_arxiv_atom(&xml))
     }
 
+    async fn search_open_library(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<RawCandidate>, SourceError> {
+        let clean_q = strip_level_suffixes(query);
+        let url = format!(
+            "https://openlibrary.org/search.json?q={}&fields=key,title,author_name,first_publish_year,subject,first_sentence,ia,ebook_access,number_of_pages_median,edition_count&limit={}",
+            urlencoding::encode(&clean_q),
+            limit
+        );
+        let resp = tokio::time::timeout(
+            Duration::from_millis(6500),
+            self.client
+                .get(&url)
+                .header("User-Agent", "CrivoStudyRadar/0.1 (mailto:local@crivo.app)")
+                .send(),
+        )
+        .await
+        .map_err(|_| SourceError::Timeout)?
+        .map_err(|e| SourceError::Http(e.to_string()))?;
+
+        if !resp.status().is_success() {
+            return Err(SourceError::Http(format!("Open Library HTTP {}", resp.status())));
+        }
+        let raw = resp
+            .text()
+            .await
+            .map_err(|e| SourceError::Http(e.to_string()))?;
+        Ok(parse_open_library_json(&raw))
+    }
+
     async fn search_arxiv(&self, query: &str, limit: usize) -> Result<Vec<RawCandidate>, SourceError> {
+        let clean_q = strip_level_suffixes(query);
         let url = format!(
             "https://export.arxiv.org/api/query?search_query=all:{}&start=0&max_results={}",
-            urlencoding::encode(query),
+            urlencoding::encode(&clean_q),
             limit
         );
         let resp = tokio::time::timeout(
@@ -116,9 +365,10 @@ impl AcademicAdapter {
         query: &str,
         limit: usize,
     ) -> Result<Vec<RawCandidate>, SourceError> {
+        let clean_q = strip_level_suffixes(query);
         let url = format!(
             "https://api.openalex.org/works?search={}&filter=is_oa:true&per-page={}",
-            urlencoding::encode(query),
+            urlencoding::encode(&clean_q),
             limit
         );
         let resp = tokio::time::timeout(
@@ -286,33 +536,66 @@ impl SourceAdapter for AcademicAdapter {
         let Some(primary) = queries.prefer_en() else {
             return Ok(AdapterSearchOutput::default());
         };
+        let research_mode = is_research_query(primary);
 
-        let (arxiv_res, openalex_res) = tokio::join!(
-            self.search_arxiv(primary, limit.min(3)),
-            self.search_openalex(primary, limit.min(3))
+        let (ol_res, arxiv_res, openalex_res) = tokio::join!(
+            self.search_open_library(primary, 4),
+            self.search_arxiv(primary, if research_mode { limit.min(4) } else { 3 }),
+            self.search_openalex(primary, if research_mode { limit.min(4) } else { 3 })
         );
 
         let mut output = AdapterSearchOutput::default();
+        let mut ol = Vec::new();
         let mut arxiv = Vec::new();
         let mut openalex = Vec::new();
 
+        match ol_res {
+            Ok(v) => ol = v,
+            Err(e) => output.warnings.push(format!("Open Library indisponível ({})", e)),
+        }
         match arxiv_res {
-            Ok(v) => arxiv = v,
+            Ok(v) => {
+                arxiv = v
+                    .into_iter()
+                    .filter(|c| candidate_matches_query_core(c, primary))
+                    .collect();
+            }
             Err(e) => output.warnings.push(format!("arXiv indisponível ({})", e)),
         }
         match openalex_res {
-            Ok(v) => openalex = v,
+            Ok(v) => {
+                openalex = v
+                    .into_iter()
+                    .filter(|c| candidate_matches_query_core(c, primary))
+                    .collect();
+            }
             Err(e) => output.warnings.push(format!("OpenAlex indisponível ({})", e)),
         }
 
-        // Interleave arXiv and OpenAlex fairly
-        let max_len = arxiv.len().max(openalex.len());
-        for i in 0..max_len {
-            if let Some(item) = arxiv.get(i) {
-                output.candidates.push(item.clone());
+        if research_mode {
+            let max_len = arxiv.len().max(openalex.len()).max(ol.len());
+            for i in 0..max_len {
+                if let Some(item) = arxiv.get(i) {
+                    output.candidates.push(item.clone());
+                }
+                if let Some(item) = openalex.get(i) {
+                    output.candidates.push(item.clone());
+                }
+                if let Some(item) = ol.get(i) {
+                    output.candidates.push(item.clone());
+                }
             }
-            if let Some(item) = openalex.get(i) {
-                output.candidates.push(item.clone());
+        } else {
+            // For practical/general study queries, prioritize classic textbooks from Open Library first
+            output.candidates.extend(ol.into_iter().take(3));
+            let max_papers = arxiv.len().max(openalex.len()).min(2);
+            for i in 0..max_papers {
+                if let Some(item) = openalex.get(i) {
+                    output.candidates.push(item.clone());
+                }
+                if let Some(item) = arxiv.get(i) {
+                    output.candidates.push(item.clone());
+                }
             }
         }
         output.candidates.truncate(limit);
@@ -322,8 +605,68 @@ impl SourceAdapter for AcademicAdapter {
     async fn inspect(&self, candidate: &RawCandidate) -> Result<InspectedContent, SourceError> {
         let mut warnings = Vec::new();
         let mut body_text = candidate.snippet.clone();
+        let mut extra_headings: Vec<String> = Vec::new();
 
-        if let Some(ref pdf_url) = candidate.extra_url {
+        if candidate.url.starts_with("https://openlibrary.org/works/") {
+            let json_url = format!("{}.json", candidate.url.trim_end_matches('/'));
+            if let Ok(resp) = self
+                .client
+                .get(&json_url)
+                .header("User-Agent", "CrivoStudyRadar/0.1 (mailto:local@crivo.app)")
+                .send()
+                .await
+            {
+                if resp.status().is_success() {
+                    if let Ok(val) = resp.json::<Value>().await {
+                        let desc = extract_openlibrary_text(val.get("description"));
+                        let subjects: Vec<String> = val
+                            .get("subjects")
+                            .and_then(Value::as_array)
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(Value::as_str)
+                                    .filter(|s| is_clean_subject(s))
+                                    .take(6)
+                                    .map(String::from)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        extra_headings.extend(subjects.clone());
+                        let mut parts = Vec::new();
+                        if !desc.is_empty() {
+                            parts.push(desc);
+                        }
+                        if !candidate.snippet.trim().is_empty() {
+                            parts.push(candidate.snippet.clone());
+                        }
+                        if !subjects.is_empty() {
+                            parts.push(format!("Assuntos: {}.", subjects.join(", ")));
+                        }
+                        if !parts.is_empty() {
+                            body_text = parts.join("\n\n");
+                        }
+                    }
+                }
+            }
+        } else if let Some(ia_id) = candidate.url.strip_prefix("https://archive.org/details/") {
+            let meta_url = format!("https://archive.org/metadata/{}/metadata", ia_id);
+            if let Ok(resp) = self
+                .client
+                .get(&meta_url)
+                .header("User-Agent", "CrivoStudyRadar/0.1")
+                .send()
+                .await
+            {
+                if resp.status().is_success() {
+                    if let Ok(val) = resp.json::<Value>().await {
+                        let desc = extract_openlibrary_text(val.pointer("/result/description"));
+                        if !desc.is_empty() {
+                            body_text = format!("{}\n\n{}", desc, candidate.snippet);
+                        }
+                    }
+                }
+            }
+        } else if let Some(ref pdf_url) = candidate.extra_url {
             match self
                 .client
                 .get(pdf_url)
@@ -369,9 +712,17 @@ impl SourceAdapter for AcademicAdapter {
             }
         }
 
-        let headings = extract_pdf_headings(&body_text);
+        let headings = if extra_headings.is_empty() {
+            extract_pdf_headings(&body_text)
+        } else {
+            extra_headings
+        };
         let lang = detect_language(&format!("{} {}", candidate.title, body_text));
         let word_count = body_text.split_whitespace().count();
+        let estimated_minutes = candidate
+            .pages_estimate
+            .map(|p| (p * 2).clamp(15, 600))
+            .or_else(|| Some(((word_count / 180) as u32).max(5)));
 
         Ok(InspectedContent {
             body_text,
@@ -379,7 +730,7 @@ impl SourceAdapter for AcademicAdapter {
             code_blocks: 0,
             has_transcript: false,
             detected_language: lang,
-            estimated_minutes: Some(((word_count / 180) as u32).max(5)),
+            estimated_minutes,
             extraction_warnings: warnings,
         })
     }
@@ -642,5 +993,74 @@ mod tests {
         let headings = extract_pdf_headings(&normalized);
         assert!(headings.iter().any(|h| h.contains("Introduction")));
         assert!(headings.iter().any(|h| h.contains("Indexing Methods")));
+    }
+
+    #[test]
+    fn test_open_library_json_parser_and_arxiv_core_filter() {
+        let json = r#"{
+            "docs": [
+                {
+                    "key": "/works/OL33370820W",
+                    "title": "Mathematics for Computer Science",
+                    "author_name": ["Eric Lehman", "F Thomson Leighton", "Albert R Meyer"],
+                    "first_publish_year": 2017,
+                    "ebook_access": "no_ebook",
+                    "subject": ["Mathematics", "Computer science", "Discrete mathematics", "004/.01/51"],
+                    "number_of_pages_median": 980,
+                    "edition_count": 4
+                },
+                {
+                    "key": "/works/OL1922611W",
+                    "title": "Mathematical Structures for Computer Science",
+                    "author_name": ["Judith L. Gersting"],
+                    "first_publish_year": 1982,
+                    "ebook_access": "public",
+                    "ia": ["mathematicalstru0000gers"],
+                    "subject": ["Computer science", "Mathematics", "Qa39.2 .g47 1998"],
+                    "first_sentence": ["Discrete structures form the foundation of programming."],
+                    "number_of_pages_median": 729,
+                    "edition_count": 15
+                }
+            ]
+        }"#;
+
+        let books = parse_open_library_json(json);
+        assert_eq!(books.len(), 2);
+        assert_eq!(books[0].title, "Mathematics for Computer Science");
+        assert_eq!(books[0].url, "https://openlibrary.org/works/OL33370820W");
+        assert!(!books[0].is_free);
+        assert!(!books[0].snippet.contains("004/.01/51"));
+        assert!(books[0].snippet.contains("Discrete mathematics"));
+
+        assert_eq!(books[1].url, "https://archive.org/details/mathematicalstru0000gers");
+        assert!(books[1].is_free);
+        assert_eq!(books[1].source_label, "Internet Archive (Livro)");
+        assert!(books[1].snippet.contains("Discrete structures"));
+
+        // Verify off-topic arXiv filter blocks unrelated papers
+        let off_topic = RawCandidate {
+            url: "https://arxiv.org/abs/9999.0001".into(),
+            title: "Mathematical Modeling of Protein Folding".into(),
+            source_id: "academic".into(),
+            source_label: "arXiv PDF".into(),
+            format: MaterialFormat::Pdf,
+            author_or_channel: None,
+            published_year: Some(2025),
+            language_hint: Some("EN".into()),
+            snippet: "We study protein dynamics in chemistry.".into(),
+            duration_minutes: None,
+            pages_estimate: Some(12),
+            engagement_signal: Some(120),
+            is_free: true,
+            extra_url: None,
+        };
+        assert!(!candidate_matches_query_core(&off_topic, "mathematics for programming"));
+
+        let on_topic = RawCandidate {
+            title: "Discrete Mathematics for Programming and Algorithms".into(),
+            snippet: "Logic, induction and mathematical proofs for computer programmers.".into(),
+            ..off_topic
+        };
+        assert!(candidate_matches_query_core(&on_topic, "mathematics for programming"));
     }
 }

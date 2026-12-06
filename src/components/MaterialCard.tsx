@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
 import type { MaterialCard as MaterialCardModel, MaterialFormat } from "../types/crivo";
 import { AsciiBar } from "./AsciiBar";
+import { ScoreRing } from "./AsciiRadar";
 
 interface MaterialCardProps {
   card: MaterialCardModel;
@@ -14,48 +14,29 @@ interface MaterialCardProps {
   onOpenExternal: (url: string) => void;
 }
 
-function formatTag(format: MaterialFormat): { tag: string; cls: string } {
+function formatMeta(format: MaterialFormat): { label: string; cls: string } {
   switch (format) {
     case "video":
-      return { tag: "VID", cls: "border-[#FB7185]/40 text-[#FB7185] bg-[#FB7185]/10" };
+      return {
+        label: "VÍDEO",
+        cls: "bg-[#FB7185]/10 text-[#FB7185] border-[#FB7185]/25",
+      };
     case "pdf":
-      return { tag: "PDF", cls: "border-[#F59E0B]/40 text-[#F59E0B] bg-[#F59E0B]/10" };
+      return {
+        label: "PDF",
+        cls: "bg-[#F59E0B]/10 text-[#F59E0B] border-[#F59E0B]/25",
+      };
     case "course":
-      return { tag: "CRS", cls: "border-[#A78BFA]/40 text-[#A78BFA] bg-[#A78BFA]/10" };
+      return {
+        label: "CURSO",
+        cls: "bg-[#A78BFA]/10 text-[#A78BFA] border-[#A78BFA]/25",
+      };
     default:
-      return { tag: "DOC", cls: "border-[#38BDF8]/40 text-[#38BDF8] bg-[#38BDF8]/10" };
+      return {
+        label: "GUIA",
+        cls: "bg-[#38BDF8]/10 text-[#38BDF8] border-[#38BDF8]/25",
+      };
   }
-}
-
-function useDecodedScore(target: number): string {
-  const [display, setDisplay] = useState(String(target).padStart(2, "0"));
-
-  useEffect(() => {
-    const reduced =
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduced) {
-      setDisplay(String(target).padStart(2, "0"));
-      return;
-    }
-
-    let step = 0;
-    const totalSteps = 8;
-    const id = window.setInterval(() => {
-      step += 1;
-      if (step >= totalSteps) {
-        setDisplay(String(target).padStart(2, "0"));
-        window.clearInterval(id);
-      } else {
-        const fake = Math.floor(10 + Math.random() * 89);
-        setDisplay(String(fake));
-      }
-    }, 35);
-    return () => window.clearInterval(id);
-  }, [target]);
-
-  return display;
 }
 
 export function MaterialCard({
@@ -69,163 +50,139 @@ export function MaterialCard({
   onSave,
   onOpenExternal,
 }: MaterialCardProps) {
-  const fmt = formatTag(card.format);
-  const decodedScore = useDecodedScore(card.score);
-  const scoreColor =
-    card.score >= 75
-      ? "text-[#34D399] border-[#34D399]/50 bg-[#34D399]/10"
-      : card.score >= 55
-        ? "text-[#F59E0B] border-[#F59E0B]/50 bg-[#F59E0B]/10"
-        : "text-[#FB7185] border-[#FB7185]/50 bg-[#FB7185]/10";
+  const fmt = formatMeta(card.format);
 
   return (
     <article
-      style={{ animationDelay: `${Math.min(index * 55, 330)}ms` }}
-      className={`tui-panel animate-card-boot flex flex-col justify-between transition-colors hover:border-[#34D399]/55 ${
+      style={{ animationDelay: `${Math.min(index * 45, 280)}ms` }}
+      className={`tui-panel animate-card-boot p-5 flex flex-col justify-between gap-4 transition-all hover:border-white/[0.16] ${
         isSelectedForCompare ? "tui-panel-active" : ""
       }`}
     >
-      <div>
-        {/* Card Header Bar */}
-        <div className="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-[#1E252F] bg-[#0D1014] text-[11px]">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className={`px-1.5 py-0.5 border font-bold text-[10px] ${fmt.cls}`}>
-              {fmt.tag}
-            </span>
-            <span className="px-1.5 py-0.5 border border-[#242B35] text-[#8B949E] text-[10px]">
-              {card.language}
-            </span>
-            <span className="text-[#8B949E]">{card.estimatedLabel}</span>
-            {card.isFree && (
-              <span className="text-[#34D399]/80 text-[10px]">· GRATUITO</span>
-            )}
+      <div className="space-y-3.5">
+        {/* Top Metadata + Score Ring */}
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 space-y-2">
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <span
+                className={`px-2 py-0.5 rounded-md border font-mono-tui font-medium text-[10px] tracking-wide ${fmt.cls}`}
+              >
+                {fmt.label}
+              </span>
+              <span className="font-mono-tui text-[#9BA3B0]">
+                {card.language}
+              </span>
+              <span className="text-[#5C6573]">·</span>
+              <span className="text-[#9BA3B0] font-prose">
+                {card.estimatedLabel}
+              </span>
+              {card.isFree && (
+                <>
+                  <span className="text-[#5C6573]">·</span>
+                  <span className="text-[#34D399]/90 font-prose">Gratuito</span>
+                </>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onOpenDetail(card)}
+              className="block text-left text-[15px] font-semibold text-[#EEF2F6] hover:text-[#34D399] transition-colors leading-snug cursor-pointer font-prose"
+            >
+              {card.title}
+            </button>
+
+            <div className="text-xs text-[#5C6573] font-prose flex flex-wrap items-center gap-1.5">
+              <span className="text-[#9BA3B0]">{card.sourceLabel}</span>
+              {card.authorOrChannel && <span>· {card.authorOrChannel}</span>}
+              {card.publishedYear && <span>· {card.publishedYear}</span>}
+            </div>
           </div>
 
-          <label className="inline-flex items-center gap-1.5 text-[10px] text-[#8B949E] cursor-pointer select-none">
-            <input
-              type="checkbox"
-              aria-label={`Comparar ${card.title}`}
-              checked={isSelectedForCompare}
-              disabled={!isSelectedForCompare && compareDisabled}
-              onChange={() => onToggleCompare(card)}
-              className="accent-[#34D399] cursor-pointer"
-            />
-            <span>CMP</span>
-          </label>
+          <ScoreRing score={card.score} />
         </div>
 
-        {/* Title & Decoded Score */}
-        <div className="p-4 space-y-3">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <button
-                type="button"
-                onClick={() => onOpenDetail(card)}
-                className="text-left text-sm font-semibold text-[#E6EDF3] hover:text-[#34D399] transition-colors leading-snug cursor-pointer"
+        {/* Highlights (1-2 delivers + max 1 warning) */}
+        {(card.delivers.length > 0 || card.warnings.length > 0) && (
+          <div className="space-y-1.5">
+            {card.delivers.slice(0, 2).map((line, i) => (
+              <div
+                key={i}
+                className="flex items-start gap-2 text-[13px] text-[#C8D0DC] font-prose leading-relaxed"
               >
-                {card.title}
-              </button>
-              <div className="mt-1 text-[11px] text-[#6E7681] flex flex-wrap items-center gap-1.5">
-                <span>{card.sourceLabel}</span>
-                {card.authorOrChannel && <span>· {card.authorOrChannel}</span>}
-                {card.publishedYear && <span>· {card.publishedYear}</span>}
-              </div>
-            </div>
-
-            <div
-              className={`shrink-0 px-2.5 py-1 border text-center leading-none ${scoreColor}`}
-              title="Nota determinística do Crivo (0-100)"
-            >
-              <div className="text-lg font-bold tabular-nums">{decodedScore}</div>
-              <div className="text-[9px] opacity-75">/100</div>
-            </div>
-          </div>
-
-          {/* Compact ASCII Breakdown */}
-          <div className="grid grid-cols-2 gap-x-3 gap-y-1 py-2 px-2.5 bg-[#0A0C0E] border border-[#1B212A]">
-            {card.breakdown.coverage !== null ? (
-              <AsciiBar label="COB" value={card.breakdown.coverage} blocks={6} />
-            ) : (
-              <span className="text-[11px] text-[#38BDF8]">MODO LINK DIRETO</span>
-            )}
-            <AsciiBar label="DNS" value={card.breakdown.density} blocks={6} />
-            <AsciiBar label="CNF" value={card.breakdown.trust} blocks={6} />
-            <AsciiBar label="FIT" value={card.breakdown.studyFit} blocks={6} />
-          </div>
-
-          {/* Delivers */}
-          {card.delivers.length > 0 && (
-            <div className="space-y-1">
-              {card.delivers.slice(0, 2).map((line, i) => (
-                <div
-                  key={i}
-                  className="flex items-start gap-2 text-xs text-[#C9D1D9] font-prose"
-                >
-                  <span className="text-[#34D399] font-mono-tui shrink-0">✔</span>
-                  <span className="line-clamp-2">{line}</span>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Warnings */}
-          {card.warnings.length > 0 && (
-            <div className="space-y-1">
-              {card.warnings.slice(0, 2).map((warn, i) => (
-                <div
-                  key={i}
-                  className="flex items-start gap-2 text-[11px] text-[#F59E0B] font-prose"
-                >
-                  <span className="font-mono-tui shrink-0">⚠</span>
-                  <span className="line-clamp-2">{warn}</span>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Why Passed Pills */}
-          {card.whyPassed.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {card.whyPassed.slice(0, 3).map((reason, i) => (
-                <span
-                  key={i}
-                  className="text-[10px] px-2 py-0.5 bg-[#161B22] border border-[#242B35] text-[#8B949E]"
-                >
-                  + {reason}
+                <span className="text-[#34D399] font-mono-tui text-xs mt-0.5 shrink-0">
+                  ✔
                 </span>
-              ))}
-            </div>
+                <span className="line-clamp-2">{line}</span>
+              </div>
+            ))}
+            {card.warnings.slice(0, 1).map((warn, i) => (
+              <div
+                key={i}
+                className="flex items-start gap-2 text-xs text-[#F59E0B]/90 font-prose leading-relaxed"
+              >
+                <span className="font-mono-tui mt-0.5 shrink-0">⚠</span>
+                <span className="line-clamp-1">{warn}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Single-line ASCII Quality Strip */}
+        <div className="flex items-center justify-between gap-3 px-3 py-1.5 rounded-lg bg-white/[0.025] border border-white/[0.05]">
+          <AsciiBar label="CRIVO" value={card.score} blocks={10} />
+          {card.whyPassed[0] && (
+            <span className="text-[11px] text-[#5C6573] font-prose truncate">
+              {card.whyPassed[0]}
+            </span>
           )}
         </div>
       </div>
 
-      {/* Footer Actions */}
-      <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-t border-[#1E252F] bg-[#0D1014] text-[11px]">
-        <button
-          type="button"
-          onClick={() => onOpenDetail(card)}
-          className="text-[#34D399] hover:underline cursor-pointer"
-        >
-          [Raio-X completo]
-        </button>
+      {/* Clean Action Footer */}
+      <div className="flex items-center justify-between gap-2 pt-3 border-t border-white/[0.06] text-xs">
+        <label className="inline-flex items-center gap-2 text-[11px] text-[#9BA3B0] hover:text-[#EEF2F6] cursor-pointer select-none">
+          <input
+            type="checkbox"
+            aria-label={`Comparar ${card.title}`}
+            checked={isSelectedForCompare}
+            disabled={!isSelectedForCompare && compareDisabled}
+            onChange={() => onToggleCompare(card)}
+            className="accent-[#34D399] rounded cursor-pointer"
+          />
+          <span className="font-prose">Comparar</span>
+        </label>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => (isSaved ? onOpenDetail(card) : onSave(card))}
-            title={isSaved ? "Abrir na Estante / alterar assunto" : "Salvar na Estante"}
-            className={`px-2 py-1 border cursor-pointer transition-colors ${
+            title={
               isSaved
-                ? "border-[#34D399]/50 bg-[#34D399]/10 text-[#34D399]"
-                : "border-[#242B35] text-[#C9D1D9] hover:border-[#34D399] hover:text-[#34D399]"
+                ? "Abrir na Estante / alterar coleção"
+                : "Salvar na Estante"
+            }
+            className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer border ${
+              isSaved
+                ? "border-[#34D399]/35 bg-[#34D399]/10 text-[#34D399]"
+                : "border-white/[0.08] bg-white/[0.02] text-[#9BA3B0] hover:text-[#EEF2F6] hover:border-white/[0.16]"
             }`}
           >
             {isSaved ? "✓ Estante" : "+ Estante"}
           </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenDetail(card)}
+            className="px-2.5 py-1 rounded-md text-[11px] font-medium border border-white/[0.08] bg-white/[0.02] text-[#EEF2F6] hover:border-[#34D399]/40 hover:text-[#34D399] transition-colors cursor-pointer"
+          >
+            Raio-X
+          </button>
+
           <button
             type="button"
             onClick={() => onOpenExternal(card.url)}
-            className="px-2 py-1 border border-[#242B35] text-[#C9D1D9] hover:border-[#38BDF8] hover:text-[#38BDF8] cursor-pointer transition-colors"
+            className="px-2.5 py-1 rounded-md text-[11px] font-medium border border-white/[0.08] bg-white/[0.02] text-[#9BA3B0] hover:border-[#38BDF8]/40 hover:text-[#38BDF8] transition-colors cursor-pointer"
           >
             Abrir ↗
           </button>

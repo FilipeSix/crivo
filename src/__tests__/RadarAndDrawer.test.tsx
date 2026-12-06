@@ -224,4 +224,61 @@ describe("RadarView & DetailDrawer", () => {
 
     expect(screen.getByText(/Veredito salvo na Estante/i)).toBeInTheDocument();
   });
+
+  it("triggers search when clicking idle hero quick-start chip 'matemática para programação'", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+
+    render(
+      <RadarView
+        loading={false}
+        events={[]}
+        response={null}
+        error={null}
+        savedUrls={new Set()}
+        onSearch={onSearch}
+        onInspectUrl={vi.fn()}
+        onOpenCard={vi.fn()}
+        onSaveCard={vi.fn()}
+        onCompareWithAi={vi.fn()}
+        onOpenExternal={vi.fn()}
+      />
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: /matemática para programação/i })
+    );
+    expect(onSearch).toHaveBeenCalledWith({
+      query: "matemática para programação",
+      mustHave: null,
+      formats: [],
+      language: "both",
+      level: "any",
+    });
+  });
+
+  it("closes DetailDrawer when clicking the backdrop overlay", async () => {
+    const user = userEvent.setup();
+    const card = makeCard("1", "Backdrop Test", 88);
+    const onClose = vi.fn();
+
+    render(
+      <DetailDrawer
+        card={card}
+        shelfItem={null}
+        collections={["Gerais"]}
+        goal="test"
+        onClose={onClose}
+        onOpenExternal={vi.fn()}
+        onSaveToShelf={vi.fn()}
+        onUpdateShelfItem={vi.fn()}
+        onDeleteShelfItem={vi.fn()}
+        onCopyAiPrompt={vi.fn()}
+        onSaveVerdict={vi.fn()}
+      />
+    );
+
+    await user.click(screen.getByRole("dialog"));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

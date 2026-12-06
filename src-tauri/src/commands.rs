@@ -8,11 +8,13 @@ use crate::models::{
     AiPromptBundle, CollectionSummary, DifficultyLevel, LanguageFilter, MaterialCard,
     SearchRequest, SearchResponse, ShelfItem, ShelfStatus, TelemetryEvent, TelemetryStatus,
 };
-use crate::scoring::{score_candidate_grouped, score_direct_url, ScoreOutcome};
+use crate::scoring::{
+    score_candidate_with_context, score_direct_url, ScoreOutcome, SearchScoringContext,
+};
 use crate::sources::{
     default_adapters, inspect_single_url, now_ms, run_search_pipeline, SearchQuerySet,
 };
-use crate::text::{expand_bilingual_query, extract_concepts};
+use crate::text::{build_concept_groups, expand_bilingual_query};
 
 pub struct AppState {
     pub db: Database,
@@ -64,17 +66,30 @@ pub async fn search_materials(
         let expanded =
             expand_bilingual_query(trimmed, request.must_have.as_deref(), &state.client).await;
         if let Some(w) = expanded.fallback_warning {
-            emit_telemetry(
-                &app,
-                TelemetryEvent {
-                    source_id: "bilingual".into(),
-                    status: TelemetryStatus::Warn,
-                    message: w.clone(),
-                    progress: 100,
-                    timestamp_ms: now_ms(),
-                },
-            );
-            warnings.push(w);
+            if expanded.translated.is_none() {
+                emit_telemetry(
+                    &app,
+                    TelemetryEvent {
+                        source_id: "bilingual".into(),
+                        status: TelemetryStatus::Warn,
+                        message: w.clone(),
+                        progress: 100,
+                        timestamp_ms: now_ms(),
+                    },
+                );
+                warnings.push(w);
+            } else {
+                emit_telemetry(
+                    &app,
+                    TelemetryEvent {
+                        source_id: "bilingual".into(),
+                        status: TelemetryStatus::Ok,
+                        message: format!("consultas (glossário): {}", expanded.search_queries.join(" | ")),
+                        progress: 100,
+                        timestamp_ms: now_ms(),
+                    },
+                );
+            }
         } else {
             emit_telemetry(
                 &app,
@@ -121,10 +136,7 @@ pub async fn search_materials(
     } else {
         let is_pt = request.language == LanguageFilter::Pt;
         let q = append_level_suffix(trimmed, request.level, is_pt);
-        let groups: Vec<Vec<String>> = extract_concepts(trimmed, request.must_have.as_deref())
-            .into_iter()
-            .map(|c| vec![c])
-            .collect();
+        let groups = build_concept_groups(trimmed, request.must_have.as_deref(), None);
         let qs = if is_pt {
             SearchQuerySet {
                 pt: Some(q.clone()),
@@ -164,21 +176,31 @@ pub async fn search_materials(
 
     let mut approved = Vec::new();
     let mut discarded = Vec::new();
+    let scoring_ctx = SearchScoringContext {
+        raw_query: trimmed,
+        requested_formats: &request.formats,
+    };
 
     for (cand, content) in inspected_pairs {
-        match score_candidate_grouped(
+        match score_candidate_with_context(
             &cand,
             &content,
             &concept_groups,
             request.language,
             request.level,
+            &scoring_ctx,
         ) {
             ScoreOutcome::Approved(card) => approved.push(card),
             ScoreOutcome::Discarded(d) => discarded.push(d),
         }
     }
 
-    approved.sort_by(|a, b| b.score.cmp(&a.score));
+    approved.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| b.breakdown.coverage.unwrap_or(0).cmp(&a.breakdown.coverage.unwrap_or(0)))
+            .then_with(|| b.breakdown.trust.cmp(&a.breakdown.trust))
+    });
     discarded.sort_by(|a, b| b.score.cmp(&a.score));
 
     let elapsed_ms = start.elapsed().as_millis() as u64;
@@ -329,4 +351,86 @@ pub fn save_ai_verdict(
         .db
         .attach_ai_verdict(&cards, verdict.trim())
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::SearchRequest;
+
+    #[tokio::test]
+    #[ignore = "live network smoke test"]
+    async fn live_smoke_matematica_para_programacao() {
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(12))
+            .build()
+            .unwrap();
+        let req = SearchRequest {
+            query: "matematica para programacao".into(),
+            must_have: None,
+            formats: vec![],
+            language: LanguageFilter::Both,
+            level: DifficultyLevel::Any,
+        };
+        let expanded = expand_bilingual_query(&req.query, req.must_have.as_deref(), &client).await;
+        println!("EXPANDED: {:?}", expanded.search_queries);
+        println!("GROUPS: {:?}", expanded.concept_groups);
+
+        let qs = SearchQuerySet {
+            pt: expanded.pt_query.clone(),
+            en: expanded.en_query.clone(),
+            all: expanded.search_queries.clone(),
+        };
+        let adapters = default_adapters(client);
+        let inspected = run_search_pipeline(&adapters, &qs, &req.formats, |ev| {
+            println!("[TELEMETRY] {}: {:?} - {}", ev.source_id, ev.status, ev.message);
+        })
+        .await;
+
+        let ctx = SearchScoringContext {
+            raw_query: &req.query,
+            requested_formats: &req.formats,
+        };
+        let mut approved = Vec::new();
+        let mut discarded = Vec::new();
+        for (cand, content) in inspected {
+            match score_candidate_with_context(
+                &cand,
+                &content,
+                &expanded.concept_groups,
+                req.language,
+                req.level,
+                &ctx,
+            ) {
+                ScoreOutcome::Approved(c) => approved.push(c),
+                ScoreOutcome::Discarded(d) => discarded.push(d),
+            }
+        }
+        approved.sort_by(|a, b| b.score.cmp(&a.score));
+        println!("\n=== APPROVED ({}) ===", approved.len());
+        for (idx, c) in approved.iter().enumerate() {
+            println!(
+                "#{} [{}] ({:?} | {} | {}) {} — {}\n   delivers: {:?}\n   why: {:?}\n   warns: {:?}",
+                idx + 1,
+                c.score,
+                c.format,
+                c.language,
+                c.source_label,
+                c.title,
+                c.url,
+                c.delivers,
+                c.why_passed,
+                c.warnings
+            );
+        }
+        println!("\n=== DISCARDED ({}) ===", discarded.len());
+        for d in &discarded {
+            println!("- [{}] ({:?} | {}) {} — {} ({})", d.score, d.format, d.source_label, d.title, d.reason, d.url);
+        }
+        assert!(!approved.is_empty(), "expected non-empty approved results");
+        assert!(
+            !approved.iter().any(|c| c.url.contains("wikipedia.org")),
+            "wikipedia must never appear in approved results"
+        );
+    }
 }

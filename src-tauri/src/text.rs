@@ -113,21 +113,29 @@ pub fn detect_language(text: &str) -> String {
 
     let pt_words = [
         "voce", "para", "como", "tambem", "nao", "sao", "esta", "esse", "essa", "dados",
-        "pratica", "codigo", "exemplo", "exemplos", "aula", "modulo", "explicacao", "atraves",
-        "sobre", "entre", "quando", "porque", "muito", "mais", "banco", "bancos", "vetorial",
-        "vetoriais", "redes", "rede", "neurais", "neural", "sistemas", "sistema", "distribuidos",
-        "distribuido", "compiladores", "compilador", "algoritmo", "algoritmos", "estruturas",
-        "estrutura", "aprendizado", "maquina", "inteligencia", "programacao", "concorrencia",
-        "memoria", "seguranca", "fundamentos", "iniciante", "avancado", "curso", "guia", "de",
-        "em", "da", "do", "dos", "das", "na", "no", "com", "sem", "aprender", "estudar",
+        "pratica", "codigo", "exemplo", "exemplos", "aula", "aulas", "modulo", "explicacao",
+        "atraves", "sobre", "entre", "quando", "porque", "muito", "mais", "banco", "bancos",
+        "vetorial", "vetoriais", "redes", "rede", "neurais", "neural", "sistemas", "sistema",
+        "distribuidos", "distribuido", "compiladores", "compilador", "algoritmo", "algoritmos",
+        "estruturas", "estrutura", "aprendizado", "maquina", "inteligencia", "programacao",
+        "programador", "programadores", "matematica", "matematico", "discreta", "calculo",
+        "algebra", "geometria", "estatistica", "probabilidade", "logica", "basica", "basico",
+        "ciencias", "ciencia", "engenharia", "desenvolvimento", "jogos", "financas", "ingles",
+        "exercicios", "livro", "livros", "apostila", "resumo", "concorrencia", "memoria",
+        "seguranca", "fundamentos", "iniciante", "avancado", "curso", "guia", "de", "em", "da",
+        "do", "dos", "das", "na", "no", "com", "sem", "aprender", "estudar", "entender",
     ];
     let en_words = [
-        "the", "and", "with", "from", "this", "that", "into", "your", "you", "learn", "tutorial",
-        "example", "examples", "code", "guide", "data", "using", "how", "what", "where", "when",
-        "because", "between", "vector", "database", "databases", "distributed", "systems",
-        "system", "neural", "networks", "network", "machine", "learning", "programming",
-        "algorithms", "algorithm", "compiler", "compilers", "concurrency", "memory", "security",
-        "beginner", "advanced", "practical", "fundamentals", "deep", "dive", "course",
+        "the", "and", "for", "of", "in", "to", "on", "is", "are", "an", "with", "from", "this",
+        "that", "into", "your", "you", "learn", "tutorial", "example", "examples", "code", "guide",
+        "data", "using", "how", "what", "where", "when", "because", "between", "vector",
+        "database", "databases", "distributed", "systems", "system", "neural", "networks",
+        "network", "machine", "learning", "programming", "programmer", "programmers",
+        "developer", "developers", "coding", "computer", "science", "mathematics", "math",
+        "maths", "discrete", "calculus", "algebra", "geometry", "statistics", "probability",
+        "logic", "algorithms", "algorithm", "compiler", "compilers", "concurrency", "memory",
+        "security", "beginner", "advanced", "practical", "fundamentals", "deep", "dive",
+        "course", "book", "textbook", "lecture", "lectures", "notes", "roadmap",
     ];
 
     let mut pt_hits = pt_words.iter().filter(|w| words.contains(**w)).count();
@@ -152,52 +160,139 @@ pub fn detect_language(text: &str) -> String {
 
 fn glossary_pairs() -> &'static [(&'static str, &'static str)] {
     &[
+        // Multi-word compound phrases (longest first)
+        ("processamento de linguagem natural", "natural language processing"),
+        ("programacao orientada a objetos", "object oriented programming"),
+        ("complexidade de algoritmos", "algorithm complexity"),
+        ("matematica para programacao", "mathematics for programming"),
+        ("matematica para programadores", "mathematics for programmers"),
+        ("seguranca da informacao", "information security"),
+        ("ciencias da computacao", "computer science"),
+        ("ciencia da computacao", "computer science"),
         ("aprendizado de maquina", "machine learning"),
+        ("aprendizagem de maquina", "machine learning"),
         ("inteligencia artificial", "artificial intelligence"),
+        ("arquitetura de software", "software architecture"),
+        ("engenharia de software", "software engineering"),
+        ("experiencia do usuario", "user experience"),
+        ("desenvolvimento de jogos", "game development"),
+        ("desenvolvimento mobile", "mobile development"),
+        ("desenvolvimento web", "web development"),
+        ("redes de computadores", "computer networks"),
+        ("teoria da computacao", "theory of computation"),
+        ("analise de algoritmos", "algorithm analysis"),
+        ("logica de programacao", "programming logic"),
+        ("programacao funcional", "functional programming"),
+        ("programacao dinamica", "dynamic programming"),
+        ("matematica computacional", "computational mathematics"),
+        ("matematica discreta", "discrete mathematics"),
+        ("matematica aplicada", "applied mathematics"),
         ("sistemas distribuidos", "distributed systems"),
         ("sistemas operacionais", "operating systems"),
         ("sistema operacional", "operating system"),
+        ("calculo diferencial", "differential calculus"),
+        ("calculo integral", "integral calculus"),
+        ("teoria dos grafos", "graph theory"),
+        ("teoria dos numeros", "number theory"),
+        ("estruturas de dados", "data structures"),
+        ("estrutura de dados", "data structure"),
         ("padroes de projeto", "design patterns"),
-        ("banco de dados", "database"),
+        ("visao computacional", "computer vision"),
+        ("design de interfaces", "ui design"),
+        ("controle de versao", "version control"),
+        ("linha de comando", "command line"),
+        ("logica matematica", "mathematical logic"),
         ("bancos de dados", "databases"),
+        ("banco de dados", "database"),
+        ("ciencia de dados", "data science"),
+        ("analise de dados", "data analysis"),
         ("algebra linear", "linear algebra"),
         ("redes neurais", "neural networks"),
         ("rede neural", "neural network"),
+        // Single-word math & science terms
+        ("matematica", "mathematics"),
+        ("matematicas", "mathematics"),
+        ("trigonometria", "trigonometry"),
+        ("combinatoria", "combinatorics"),
+        ("probabilidade", "probability"),
+        ("estatistica", "statistics"),
+        ("aritmetica", "arithmetic"),
+        ("geometria", "geometry"),
+        ("calculo", "calculus"),
+        ("algebra", "algebra"),
+        ("discreta", "discrete"),
+        ("linear", "linear"),
+        ("logica", "logic"),
+        ("matrizes", "matrices"),
+        ("matriz", "matrix"),
+        ("derivadas", "derivatives"),
+        ("derivada", "derivative"),
+        ("integrais", "integrals"),
+        ("integral", "integral"),
+        ("equacoes", "equations"),
+        ("equacao", "equation"),
+        ("funcoes", "functions"),
+        ("funcao", "function"),
+        ("conjuntos", "sets"),
+        ("conjunto", "set"),
+        ("grafos", "graphs"),
+        ("grafo", "graph"),
+        ("vetoriais", "vector"),
+        ("vetorial", "vector"),
+        ("vetores", "vectors"),
+        ("vetor", "vector"),
+        // Single-word CS & programming terms
+        ("programacao", "programming"),
+        ("programadores", "programmers"),
+        ("programador", "programmer"),
+        ("programar", "programming"),
+        ("desenvolvedores", "developers"),
+        ("desenvolvedor", "developer"),
+        ("desenvolvimento", "development"),
+        ("computacao", "computing"),
+        ("linguagens", "languages"),
+        ("linguagem", "language"),
+        ("algoritmos", "algorithms"),
+        ("algoritmo", "algorithm"),
+        ("estruturas", "structures"),
+        ("estrutura", "structure"),
         ("banco", "database"),
         ("dados", "data"),
-        ("vetorial", "vector"),
-        ("vetoriais", "vector"),
-        ("vetor", "vector"),
-        ("algoritmo", "algorithm"),
-        ("algoritmos", "algorithms"),
-        ("estrutura", "structure"),
-        ("estruturas", "structures"),
-        ("programacao", "programming"),
-        ("linguagem", "language"),
         ("concorrencia", "concurrency"),
         ("paralelismo", "parallelism"),
+        ("assincrono", "async"),
+        ("assincrona", "async"),
         ("memoria", "memory"),
         ("seguranca", "security"),
         ("criptografia", "cryptography"),
-        ("compilador", "compiler"),
         ("compiladores", "compilers"),
+        ("compilador", "compiler"),
         ("arquitetura", "architecture"),
+        ("microsservicos", "microservices"),
         ("testes", "testing"),
         ("teste", "test"),
         ("desempenho", "performance"),
         ("otimizacao", "optimization"),
-        ("indice", "index"),
         ("indices", "indexes"),
-        ("consulta", "query"),
+        ("indice", "index"),
         ("consultas", "queries"),
-        ("transacao", "transaction"),
+        ("consulta", "query"),
         ("transacoes", "transactions"),
+        ("transacao", "transaction"),
         ("nuvem", "cloud"),
         ("redes", "networking"),
         ("rede", "network"),
-        ("estatistica", "statistics"),
-        ("probabilidade", "probability"),
-        ("calculo", "calculus"),
+        ("recursao", "recursion"),
+        ("ponteiros", "pointers"),
+        ("objetos", "objects"),
+        ("jogos", "games"),
+        ("jogo", "game"),
+        ("codigo", "code"),
+        ("busca", "search"),
+        ("semantica", "semantic"),
+        ("incorporacoes", "embeddings"),
+        ("incorporacao", "embedding"),
+        // Sciences, humanities, finance, languages, design, study terms
         ("fisica", "physics"),
         ("quimica", "chemistry"),
         ("biologia", "biology"),
@@ -211,26 +306,155 @@ fn glossary_pairs() -> &'static [(&'static str, &'static str)] {
         ("psicologia", "psychology"),
         ("neurociencia", "neuroscience"),
         ("tipografia", "typography"),
+        ("ingles", "english"),
+        ("espanhol", "spanish"),
+        ("frances", "french"),
+        ("alemao", "german"),
+        ("japones", "japanese"),
+        ("musica", "music"),
+        ("desenho", "drawing"),
+        ("fotografia", "photography"),
         ("pratica", "practical"),
         ("exemplos", "examples"),
         ("exemplo", "example"),
-        ("projeto", "project"),
         ("projetos", "projects"),
+        ("projeto", "project"),
         ("iniciante", "beginner"),
         ("intermediario", "intermediate"),
         ("avancado", "advanced"),
         ("fundamentos", "fundamentals"),
         ("conceitos", "concepts"),
         ("teoria", "theory"),
-        ("busca", "search"),
-        ("semantica", "semantic"),
-        ("incorporacao", "embedding"),
-        ("incorporacoes", "embeddings"),
+        ("exercicios", "exercises"),
+        ("exercicio", "exercise"),
     ]
+}
+
+fn compound_noun_phrases() -> &'static [(&'static str, &'static [&'static str])] {
+    &[
+        ("banco de dados", &["banco de dados", "database", "databases", "banco", "dados"]),
+        ("bancos de dados", &["bancos de dados", "databases", "database", "banco", "dados"]),
+        ("ciencia da computacao", &["ciencia da computacao", "computer science", "computacao", "computing"]),
+        ("ciencias da computacao", &["ciencias da computacao", "computer science", "computacao", "computing"]),
+        ("aprendizado de maquina", &["aprendizado de maquina", "machine learning", "ml"]),
+        ("aprendizagem de maquina", &["aprendizagem de maquina", "machine learning", "ml"]),
+        ("inteligencia artificial", &["inteligencia artificial", "artificial intelligence", "ai", "ia"]),
+        ("redes neurais", &["redes neurais", "neural networks", "neural network"]),
+        ("rede neural", &["rede neural", "neural network", "neural networks"]),
+        ("sistemas distribuidos", &["sistemas distribuidos", "distributed systems"]),
+        ("sistemas operacionais", &["sistemas operacionais", "operating systems"]),
+        ("sistema operacional", &["sistema operacional", "operating system", "operating systems"]),
+        ("padroes de projeto", &["padroes de projeto", "design patterns"]),
+        ("estruturas de dados", &["estruturas de dados", "data structures", "data structure"]),
+        ("estrutura de dados", &["estrutura de dados", "data structure", "data structures"]),
+        ("desenvolvimento web", &["desenvolvimento web", "web development"]),
+        ("ciencia de dados", &["ciencia de dados", "data science"]),
+        ("engenharia de software", &["engenharia de software", "software engineering"]),
+        ("arquitetura de software", &["arquitetura de software", "software architecture"]),
+        ("visao computacional", &["visao computacional", "computer vision"]),
+        ("processamento de linguagem natural", &["processamento de linguagem natural", "natural language processing", "nlp"]),
+    ]
+}
+
+fn synonym_clusters() -> &'static [&'static [&'static str]] {
+    &[
+        &["matematica", "matematicas", "matematico", "mathematics", "math", "maths"],
+        &[
+            "programacao",
+            "programar",
+            "programador",
+            "programadores",
+            "programming",
+            "programmer",
+            "programmers",
+            "coding",
+            "coder",
+            "coders",
+            "developer",
+            "developers",
+            "desenvolvedor",
+            "desenvolvedores",
+            "software",
+            "computacao",
+            "computacional",
+            "computing",
+            "computer science",
+            "ciencia da computacao",
+        ],
+        &["algoritmo", "algoritmos", "algorithm", "algorithms"],
+        &["estrutura", "estruturas", "structure", "structures"],
+        &["banco", "database", "databases"],
+        &["dados", "data"],
+        &["vetorial", "vetoriais", "vetor", "vetores", "vector", "vectors"],
+        &["calculo", "calculus"],
+        &["algebra", "algebraic"],
+        &["geometria", "geometry", "geometric"],
+        &["estatistica", "estatisticas", "statistics", "statistical", "stats"],
+        &["probabilidade", "probabilidades", "probability", "probabilistic"],
+        &["logica", "logic", "logical"],
+        &["discreta", "discreto", "discrete"],
+        &["grafo", "grafos", "graph", "graphs"],
+        &["matriz", "matrizes", "matrix", "matrices"],
+        &["derivada", "derivadas", "derivative", "derivatives"],
+        &["integral", "integrais", "integrals"],
+        &["funcao", "funcoes", "function", "functions"],
+        &["seguranca", "security"],
+        &["criptografia", "cryptography", "crypto"],
+        &["redes", "rede", "network", "networking", "networks"],
+        &["nuvem", "cloud"],
+        &["testes", "teste", "testing", "test", "tests"],
+        &["otimizacao", "optimization"],
+        &["concorrencia", "concurrency", "concurrent"],
+        &["assincrono", "assincrona", "async", "asynchronous"],
+        &["compilador", "compiladores", "compiler", "compilers"],
+        &["arquitetura", "architecture"],
+        &["ingles", "english"],
+        &["financas", "finance", "financial"],
+        &["economia", "economics"],
+        &["fisica", "physics"],
+        &["quimica", "chemistry"],
+        &["biologia", "biology"],
+        &["incorporacao", "incorporacoes", "embedding", "embeddings"],
+    ]
+}
+
+fn translate_connectors(phrase: &str, to_english: bool) -> String {
+    let pairs: &[(&str, &str)] = if to_english {
+        &[
+            ("para", "for"),
+            ("com", "with"),
+            ("de", "of"),
+            ("do", "of"),
+            ("da", "of"),
+            ("dos", "of"),
+            ("das", "of"),
+            ("em", "in"),
+            ("no", "in"),
+            ("na", "in"),
+            ("e", "and"),
+        ]
+    } else {
+        &[
+            ("for", "para"),
+            ("with", "com"),
+            ("of", "de"),
+            ("in", "em"),
+            ("and", "e"),
+        ]
+    };
+    let mut out = phrase.to_string();
+    for &(src, dst) in pairs {
+        let pattern = format!(r"\b{}\b", regex::escape(src));
+        if let Ok(re) = Regex::new(&pattern) {
+            out = re.replace_all(&out, dst).into_owned();
+        }
+    }
+    out
 }
 
 pub fn translate_via_glossary(query: &str, to_english: bool) -> (Option<String>, Vec<String>) {
     let norm = fold_accents(query);
+    let stops = stopwords();
     let mut translated_phrase = norm.clone();
     let mut extra_concepts = Vec::new();
     let mut matched_any = false;
@@ -243,12 +467,17 @@ pub fn translate_via_glossary(query: &str, to_english: bool) -> (Option<String>,
                 matched_any = true;
                 translated_phrase = re.replace_all(&translated_phrase, dst).into_owned();
                 for w in dst.split_whitespace() {
-                    if w.len() >= 2 && !extra_concepts.contains(&w.to_string()) {
+                    if w.len() >= 2 && !stops.contains(w) && !extra_concepts.contains(&w.to_string())
+                    {
                         extra_concepts.push(w.to_string());
                     }
                 }
             }
         }
+    }
+
+    if matched_any {
+        translated_phrase = translate_connectors(&translated_phrase, to_english);
     }
 
     if matched_any && translated_phrase != norm {
@@ -275,7 +504,84 @@ fn glossary_equivalents_for(token: &str) -> Vec<String> {
             }
         }
     }
+    for cluster in synonym_clusters() {
+        if cluster.contains(&token) {
+            for &member in *cluster {
+                if member != token && !out.contains(&member.to_string()) {
+                    out.push(member.to_string());
+                }
+            }
+        }
+    }
     out
+}
+
+pub fn build_concept_groups(
+    query: &str,
+    must_have: Option<&str>,
+    translated: Option<&str>,
+) -> Vec<Vec<String>> {
+    let combined_raw = match must_have {
+        Some(m) if !m.trim().is_empty() => format!("{} {}", query, m),
+        _ => query.to_string(),
+    };
+    let norm_combined = fold_accents(&combined_raw);
+    let mut groups: Vec<Vec<String>> = Vec::new();
+    let mut consumed_tokens: HashSet<String> = HashSet::new();
+
+    for &(phrase, synonyms) in compound_noun_phrases() {
+        let pattern = format!(r"\b{}\b", regex::escape(phrase));
+        if let Ok(re) = Regex::new(&pattern) {
+            if re.is_match(&norm_combined) {
+                let mut group: Vec<String> = synonyms.iter().map(|s| (*s).to_string()).collect();
+                for tok in phrase.split_whitespace() {
+                    consumed_tokens.insert(tok.to_string());
+                }
+                if !group.is_empty() {
+                    group.dedup();
+                    groups.push(group);
+                }
+            }
+        }
+    }
+
+    let base_concepts = extract_concepts(query, must_have);
+    let remaining_bases: Vec<String> = base_concepts
+        .into_iter()
+        .filter(|b| !consumed_tokens.contains(b))
+        .collect();
+
+    let translated_concepts: Vec<String> = translated
+        .map(|tr| extract_concepts(tr, None))
+        .unwrap_or_default();
+
+    for (idx, base) in remaining_bases.iter().enumerate() {
+        let mut group = vec![base.clone()];
+        for eq in glossary_equivalents_for(base) {
+            if !group.contains(&eq) {
+                group.push(eq);
+            }
+        }
+        // Only pull positional translation if glossary had no equivalents and word counts align
+        if group.len() == 1 {
+            if remaining_bases.len() == 1 && !translated_concepts.is_empty() {
+                for tr_c in &translated_concepts {
+                    if !group.contains(tr_c) {
+                        group.push(tr_c.clone());
+                    }
+                }
+            } else if remaining_bases.len() == translated_concepts.len() {
+                if let Some(tr_c) = translated_concepts.get(idx) {
+                    if !group.contains(tr_c) {
+                        group.push(tr_c.clone());
+                    }
+                }
+            }
+        }
+        groups.push(group);
+    }
+
+    groups
 }
 
 #[derive(Deserialize)]
@@ -382,7 +688,17 @@ pub async fn expand_bilingual_query_with_endpoint(
         .unwrap_or_default();
 
     if translated.is_none() {
-        translated = glossary_phrase;
+        translated = glossary_phrase.clone();
+    } else if let Some(ref gp) = glossary_phrase {
+        // Prefer deterministic glossary translation when it covers every content concept cleanly
+        let orig_concepts = extract_concepts(query, None);
+        if !orig_concepts.is_empty()
+            && orig_concepts
+                .iter()
+                .all(|c| !glossary_equivalents_for(c).is_empty())
+        {
+            translated = Some(gp.clone());
+        }
     }
 
     let (pt_query, en_query) = if is_pt {
@@ -396,23 +712,7 @@ pub async fn expand_bilingual_query_with_endpoint(
         .map(|tr| extract_concepts(tr, None))
         .unwrap_or_default();
 
-    // Build paired synonym groups so monolingual PT or EN articles are never penalized
-    // for not repeating the same concept in both languages.
-    let mut concept_groups: Vec<Vec<String>> = Vec::new();
-    for (idx, base) in base_concepts.iter().enumerate() {
-        let mut group = vec![base.clone()];
-        for eq in glossary_equivalents_for(base) {
-            if !group.contains(&eq) {
-                group.push(eq);
-            }
-        }
-        if let Some(tr_c) = translated_concepts.get(idx) {
-            if !group.contains(tr_c) {
-                group.push(tr_c.clone());
-            }
-        }
-        concept_groups.push(group);
-    }
+    let concept_groups = build_concept_groups(query, must_have, translated.as_deref());
 
     let mut concepts_pt_en = base_concepts;
     let mut seen: HashSet<String> = concepts_pt_en.iter().cloned().collect();
@@ -582,5 +882,44 @@ mod tests {
         let (matched, missing, _) = find_evidence_excerpts_grouped(body, &groups, 4);
         assert!(matched.is_empty(), "false positive match: {:?}", matched);
         assert_eq!(missing.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn test_matematica_para_programacao_bilingual_expansion_and_groups() {
+        let client = reqwest::Client::new();
+        let expanded = expand_bilingual_query_with_endpoint(
+            "matematica para programacao",
+            None,
+            &client,
+            "http://127.0.0.1:9/unreachable",
+        )
+        .await;
+
+        assert_eq!(
+            expanded.en_query.as_deref(),
+            Some("mathematics for programming")
+        );
+        assert_eq!(expanded.concept_groups.len(), 2);
+        assert!(expanded.concept_groups[0].contains(&"mathematics".to_string()));
+        assert!(expanded.concept_groups[0].contains(&"math".to_string()));
+        assert!(expanded.concept_groups[1].contains(&"programming".to_string()));
+        assert!(expanded.concept_groups[1].contains(&"programmers".to_string()));
+        assert!(expanded.concept_groups[1].contains(&"computer science".to_string()));
+    }
+
+    #[test]
+    fn test_glossary_covers_discrete_math_calculus_and_connectors() {
+        let (tr1, concepts1) = translate_via_glossary("matematica discreta para ciencia da computacao", true);
+        assert_eq!(
+            tr1.as_deref(),
+            Some("discrete mathematics for computer science")
+        );
+        assert!(concepts1.contains(&"discrete".to_string()));
+        assert!(concepts1.contains(&"mathematics".to_string()));
+        assert!(concepts1.contains(&"computer".to_string()));
+        assert!(!concepts1.contains(&"for".to_string()));
+
+        let (tr2, _) = translate_via_glossary("calculo e algebra linear com python", true);
+        assert_eq!(tr2.as_deref(), Some("calculus and linear algebra with python"));
     }
 }

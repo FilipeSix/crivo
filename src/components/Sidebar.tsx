@@ -14,51 +14,79 @@ export function Sidebar({
   scanning,
 }: SidebarProps) {
   return (
-    <aside className="w-60 shrink-0 border-r border-[#242B35] bg-[#0B0E11] flex flex-col justify-between select-none">
-      <div className="p-4 space-y-6">
-        {/* ASCII Terminal Header */}
-        <div className="border border-[#242B35] bg-[#101419] p-3">
-          <div className="flex items-center justify-between text-[10px] text-[#8B949E] mb-1.5">
-            <span>SYS::LOCAL</span>
-            <span className="inline-flex items-center gap-1.5">
+    <aside className="w-56 shrink-0 border-r border-white/[0.07] bg-[#0A0D11]/95 flex flex-col justify-between select-none">
+      <div className="px-4 pt-5 pb-4 space-y-7">
+        {/* Minimal ASCII Wordmark + Live Status Pill */}
+        <div className="space-y-3 px-1">
+          <div className="flex items-center justify-between">
+            <span className="font-mono-tui text-[10px] tracking-[0.18em] text-[#5C6573]">
+              CRIVO // TUI
+            </span>
+            <span
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono-tui border ${
+                scanning
+                  ? "border-[#34D399]/40 bg-[#34D399]/10 text-[#34D399]"
+                  : "border-white/[0.08] bg-white/[0.03] text-[#9BA3B0]"
+              }`}
+            >
               <span
-                className={`h-2 w-2 rounded-full ${
-                  scanning ? "bg-[#34D399] animate-pulse-emerald" : "bg-[#34D399]/70"
+                className={`h-1.5 w-1.5 rounded-full ${
+                  scanning
+                    ? "bg-[#34D399] animate-pulse-emerald"
+                    : "bg-[#34D399]/75"
                 }`}
               />
-              {scanning ? "SCAN" : "IDLE"}
+              {scanning ? "SCAN" : "READY"}
             </span>
           </div>
-          <pre className="text-[11px] leading-[1.1] text-[#34D399] font-bold tracking-tight">
-{`┌──────────────┐
-│  > CRIVO_v1  │
-└──────────────┘`}
+
+          <pre
+            aria-label="Crivo"
+            className="font-mono-tui text-[10.5px] leading-[1.12] text-[#34D399] tracking-tight"
+          >
+{`┌─┐┬─┐┬┬  ┬┌─┐
+│  ├┬┘│└┐┌┘│ │
+└─┘┴└─┴ └┘ └─┘`}
           </pre>
-          <p className="mt-2 text-[11px] text-[#8B949E] leading-relaxed">
-            Filtro determinístico de materiais de estudo · Rust + Tauri
+          <p className="text-[11px] text-[#5C6573] font-prose leading-snug">
+            Curadoria determinística de estudos · local &amp; gratuita
           </p>
         </div>
 
         {/* Navigation */}
-        <nav aria-label="Navegação principal" className="space-y-1.5">
-          <div className="px-2 text-[10px] uppercase tracking-widest text-[#6E7681] mb-2">
-            ── MÓDULOS
+        <nav aria-label="Navegação principal" className="space-y-1">
+          <div className="px-2.5 pb-1.5 font-mono-tui text-[10px] uppercase tracking-[0.16em] text-[#5C6573]">
+            Workspace
           </div>
 
           <button
             type="button"
             onClick={() => onSelectView("radar")}
-            className={`w-full flex items-center justify-between px-3 py-2.5 text-left text-xs border transition-colors cursor-pointer ${
+            className={`group relative w-full flex items-center justify-between px-3 py-2 rounded-lg text-left text-[13px] transition-colors cursor-pointer ${
               activeView === "radar"
-                ? "border-[#34D399]/50 bg-[#34D399]/10 text-[#E6EDF3]"
-                : "border-transparent text-[#8B949E] hover:border-[#242B35] hover:bg-[#111418] hover:text-[#E6EDF3]"
+                ? "bg-[#34D399]/10 text-[#EEF2F6] font-medium"
+                : "text-[#9BA3B0] hover:bg-white/[0.04] hover:text-[#EEF2F6]"
             }`}
           >
-            <span className="flex items-center gap-2">
-              <span className="text-[#34D399]">{activeView === "radar" ? "▸" : " "}</span>
-              <span>01 // RADAR</span>
+            {activeView === "radar" && (
+              <span
+                aria-hidden="true"
+                className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#34D399]"
+              />
+            )}
+            <span className="flex items-center gap-2.5">
+              <span
+                className={`font-mono-tui text-xs ${
+                  activeView === "radar"
+                    ? "text-[#34D399]"
+                    : "text-[#5C6573] group-hover:text-[#9BA3B0]"
+                }`}
+              >
+                ◈
+              </span>
+              <span>Radar</span>
             </span>
-            <kbd className="text-[10px] px-1.5 py-0.5 bg-[#0A0C0E] border border-[#242B35] text-[#6E7681]">
+            <kbd className="font-mono-tui text-[10px] px-1.5 py-0.5 rounded bg-white/[0.04] text-[#5C6573]">
               1
             </kbd>
           </button>
@@ -66,19 +94,37 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onSelectView("estante")}
-            className={`w-full flex items-center justify-between px-3 py-2.5 text-left text-xs border transition-colors cursor-pointer ${
+            className={`group relative w-full flex items-center justify-between px-3 py-2 rounded-lg text-left text-[13px] transition-colors cursor-pointer ${
               activeView === "estante"
-                ? "border-[#34D399]/50 bg-[#34D399]/10 text-[#E6EDF3]"
-                : "border-transparent text-[#8B949E] hover:border-[#242B35] hover:bg-[#111418] hover:text-[#E6EDF3]"
+                ? "bg-[#34D399]/10 text-[#EEF2F6] font-medium"
+                : "text-[#9BA3B0] hover:bg-white/[0.04] hover:text-[#EEF2F6]"
             }`}
           >
-            <span className="flex items-center gap-2">
-              <span className="text-[#34D399]">{activeView === "estante" ? "▸" : " "}</span>
-              <span>02 // ESTANTE</span>
+            {activeView === "estante" && (
+              <span
+                aria-hidden="true"
+                className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#34D399]"
+              />
+            )}
+            <span className="flex items-center gap-2.5">
+              <span
+                className={`font-mono-tui text-xs ${
+                  activeView === "estante"
+                    ? "text-[#34D399]"
+                    : "text-[#5C6573] group-hover:text-[#9BA3B0]"
+                }`}
+              >
+                ▤
+              </span>
+              <span>Estante</span>
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="text-[11px] text-[#34D399]">[{shelfCount}]</span>
-              <kbd className="text-[10px] px-1.5 py-0.5 bg-[#0A0C0E] border border-[#242B35] text-[#6E7681]">
+              {shelfCount > 0 && (
+                <span className="font-mono-tui text-[11px] px-1.5 py-0.2 rounded-full bg-[#34D399]/12 text-[#34D399] tabular-nums">
+                  {shelfCount}
+                </span>
+              )}
+              <kbd className="font-mono-tui text-[10px] px-1.5 py-0.5 rounded bg-white/[0.04] text-[#5C6573]">
                 2
               </kbd>
             </span>
@@ -86,22 +132,28 @@ export function Sidebar({
         </nav>
       </div>
 
-      {/* Footer Shortcuts */}
-      <div className="p-4 border-t border-[#1D232C] text-[11px] text-[#6E7681] space-y-1.5">
-        <div className="text-[10px] uppercase tracking-widest text-[#4B5563]">
-          ATALHOS CLI
+      {/* Subtle Footer Keymap */}
+      <div className="px-4 py-4 border-t border-white/[0.06] text-[11px] text-[#5C6573] space-y-2">
+        <div className="font-mono-tui text-[10px] uppercase tracking-[0.15em] text-[#5C6573]/80">
+          Atalhos
         </div>
-        <div className="flex justify-between">
-          <span>Focar busca</span>
-          <kbd className="px-1.5 bg-[#111418] border border-[#242B35] text-[#8B949E]">/</kbd>
+        <div className="flex items-center justify-between font-prose">
+          <span>Buscar</span>
+          <kbd className="font-mono-tui text-[10px] px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.07] text-[#9BA3B0]">
+            /
+          </kbd>
         </div>
-        <div className="flex justify-between">
-          <span>Radar / Estante</span>
-          <kbd className="px-1.5 bg-[#111418] border border-[#242B35] text-[#8B949E]">1 / 2</kbd>
+        <div className="flex items-center justify-between font-prose">
+          <span>Alternar abas</span>
+          <kbd className="font-mono-tui text-[10px] px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.07] text-[#9BA3B0]">
+            1 · 2
+          </kbd>
         </div>
-        <div className="flex justify-between">
-          <span>Fechar gaveta</span>
-          <kbd className="px-1.5 bg-[#111418] border border-[#242B35] text-[#8B949E]">Esc</kbd>
+        <div className="flex items-center justify-between font-prose">
+          <span>Fechar painel</span>
+          <kbd className="font-mono-tui text-[10px] px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.07] text-[#9BA3B0]">
+            Esc
+          </kbd>
         </div>
       </div>
     </aside>

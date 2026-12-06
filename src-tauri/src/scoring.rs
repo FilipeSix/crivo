@@ -1,4 +1,5 @@
 use chrono::Datelike;
+use regex::Regex;
 use url::Url;
 use uuid::Uuid;
 
@@ -16,53 +17,162 @@ pub enum ScoreOutcome {
     Discarded(DiscardedMaterial),
 }
 
-const DISCARD_THRESHOLD: u8 = 42;
+const DISCARD_THRESHOLD: u8 = 45;
+
+#[derive(Debug, Clone, Default)]
+pub struct SearchScoringContext<'a> {
+    pub raw_query: &'a str,
+    pub requested_formats: &'a [MaterialFormat],
+}
 
 fn host_matches(host: &str, domain: &str) -> bool {
     host == domain || host.ends_with(&format!(".{}", domain))
 }
 
-pub(crate) fn trusted_domain_bonus(url_str: &str) -> (u8, Option<&'static str>) {
-    let host = Url::parse(url_str)
+fn extract_host(url_str: &str) -> String {
+    Url::parse(url_str)
         .ok()
         .and_then(|u| u.host_str().map(|h| h.to_lowercase()))
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+pub fn is_academic_research_intent(query: &str, requested_formats: &[MaterialFormat], level: DifficultyLevel) -> bool {
+    if requested_formats == [MaterialFormat::Pdf] || level == DifficultyLevel::Advanced {
+        return true;
+    }
+    let norm = fold_accents(query);
+    let markers = [
+        "paper", "papers", "artigo", "artigos", "cientifico", "pesquisa", "research",
+        "theorem", "teorema", "arxiv", "proof", "tese", "dissertacao", "neural",
+        "transformer", "transformers", "machine learning", "aprendizado de maquina",
+        "deep learning", "nlp", "compiler", "compilador", "distributed", "distribuido",
+        "cryptography", "criptografia", "complexity", "complexidade",
+    ];
+    markers.iter().any(|m| norm.contains(m))
+}
+
+fn is_preprint_domain(host: &str) -> bool {
+    host_matches(host, "arxiv.org") || host_matches(host, "openalex.org")
+}
+
+fn is_evergreen_book_domain(host: &str) -> bool {
+    host_matches(host, "openlibrary.org")
+        || host_matches(host, "archive.org")
+        || host_matches(host, "openstax.org")
+}
+
+fn downranked_domain_penalty(host: &str) -> (u8, Option<&'static str>) {
+    let encyclopedia = ["wikipedia.org", "wikimedia.org", "wikiversity.org", "fandom.com"];
+    if encyclopedia.iter().any(|d| host_matches(host, d)) {
+        return (34, Some("Artigo enciclopédico genérico — priorizando cursos e guias práticos"));
+    }
+    let shallow_or_paywalled = [
+        "quora.com",
+        "brainly.com",
+        "brainly.com.br",
+        "passeidireto.com",
+        "studocu.com",
+        "coursehero.com",
+        "chegg.com",
+        "pinterest.com",
+        "pinterest.com.br",
+        "slideshare.net",
+        "scribd.com",
+        "wikihow.com",
+    ];
+    if shallow_or_paywalled.iter().any(|d| host_matches(host, d)) {
+        return (40, Some("Fórum ou agregador com conteúdo raso/restrito"));
+    }
+    (0, None)
+}
+
+pub(crate) fn trusted_domain_bonus(url_str: &str) -> (u8, Option<&'static str>) {
+    let host = extract_host(url_str);
+    if downranked_domain_penalty(&host).0 > 0 {
+        return (0, None);
+    }
 
     let high_trust = [
-        ("arxiv.org", "Fonte acadêmica (arXiv)"),
-        ("openalex.org", "Base científica (OpenAlex)"),
         ("ocw.mit.edu", "Universidade (MIT OCW)"),
+        ("cs50.harvard.edu", "Universidade (Harvard CS50)"),
+        ("khanacademy.org", "Plataforma educacional (Khan Academy)"),
+        ("freecodecamp.org", "Plataforma educacional (freeCodeCamp)"),
+        ("roadmap.sh", "Trilha estruturada (roadmap.sh)"),
         ("developer.mozilla.org", "Documentação oficial (MDN)"),
-        ("docs.python.org", "Documentação oficial"),
+        ("docs.python.org", "Documentação oficial Python"),
         ("doc.rust-lang.org", "Documentação oficial Rust"),
         ("postgresql.org", "Documentação oficial PostgreSQL"),
-        ("wikipedia.org", "Referência enciclopédica (Wikipedia)"),
-        ("freecodecamp.org", "Plataforma educacional aberta"),
-        ("archive.org", "Acervo aberto (Internet Archive)"),
+        ("react.dev", "Documentação oficial React"),
+        ("typescriptlang.org", "Documentação oficial TypeScript"),
+        ("refactoring.guru", "Guia prático (Refactoring Guru)"),
+        ("exercism.org", "Prática guiada (Exercism)"),
+        ("realpython.com", "Guia técnico (Real Python)"),
+        ("brilliant.org", "Plataforma interativa (Brilliant)"),
+        ("geeksforgeeks.org", "Referência de programação (GeeksforGeeks)"),
+        ("cp-algorithms.com", "Algoritmos e matemática (CP-Algorithms)"),
+        ("openstax.org", "Livro aberto (OpenStax)"),
         ("openlibrary.org", "Acervo aberto (Open Library)"),
+        ("archive.org", "Acervo aberto (Internet Archive)"),
+        ("cursoemvideo.com", "Curso em Vídeo"),
+        ("teachyourselfcs.com", "Currículo aberto (Teach Yourself CS)"),
+        ("fullstackopen.com", "Curso aberto (Full Stack Open)"),
+        ("theodinproject.com", "Curso aberto (The Odin Project)"),
+        ("cses.fi", "Problemas clássicos (CSES)"),
+        ("ime.usp.br", "Instituição acadêmica (IME-USP)"),
+        ("icmc.usp.br", "Instituição acadêmica (ICMC-USP)"),
+        ("obmep.org.br", "Acervo educacional (OBMEP)"),
+        ("impa.br", "Instituição acadêmica (IMPA)"),
+        ("mit.edu", "Universidade (MIT)"),
+        ("stanford.edu", "Universidade (Stanford)"),
+        ("harvard.edu", "Universidade (Harvard)"),
+        ("berkeley.edu", "Universidade (UC Berkeley)"),
     ];
     for (dom, label) in high_trust {
         if host_matches(&host, dom) {
             return (34, Some(label));
         }
     }
-    if host.ends_with(".edu") || host.ends_with(".edu.br") || host.starts_with("docs.") {
-        return (32, Some("Domínio acadêmico ou documentação oficial"));
+    if host_matches(&host, "arxiv.org") {
+        return (24, Some("Preprint acadêmico (arXiv)"));
     }
-    let community_domains = [
-        "github.com",
-        "dev.to",
-        "youtube.com",
-        "youtu.be",
-        "ycombinator.com",
+    if host_matches(&host, "openalex.org") {
+        return (24, Some("Base científica (OpenAlex)"));
+    }
+    if host.ends_with(".edu")
+        || host.ends_with(".edu.br")
+        || host.ends_with(".ac.uk")
+        || host.starts_with("docs.")
+    {
+        return (30, Some("Domínio acadêmico ou documentação oficial"));
+    }
+    let quality_community = [
+        ("github.com", "Repositório aberto (GitHub)"),
+        ("raw.githubusercontent.com", "Repositório aberto (GitHub)"),
+        ("youtube.com", "YouTube"),
+        ("youtu.be", "YouTube"),
+        ("dev.to", "Artigo técnico (dev.to)"),
+        ("ycombinator.com", "Curadoria técnica (Hacker News)"),
+        ("alura.com.br", "Artigo técnico (Alura)"),
+        ("rocketseat.com.br", "Artigo técnico (Rocketseat)"),
+        ("tabnews.com.br", "Comunidade técnica (TabNews)"),
+        ("balta.io", "Artigo técnico (Balta.io)"),
+        ("hub.asimov.academy", "Artigo técnico (Asimov Academy)"),
+        ("baeldung.com", "Guia técnico (Baeldung)"),
+        ("digitalocean.com", "Tutorial técnico (DigitalOcean)"),
+        ("jeremykun.com", "Blog de matemática e computação"),
+        ("yurichev.com", "Livro aberto de programação"),
+        ("betterexplained.com", "Guia visual de matemática (BetterExplained)"),
+        ("3blue1brown.com", "Guia visual de matemática (3Blue1Brown)"),
     ];
-    if community_domains.iter().any(|d| host_matches(&host, d)) {
-        return (20, None);
+    for (dom, label) in quality_community {
+        if host_matches(&host, dom) {
+            return (24, Some(label));
+        }
     }
     (10, None)
 }
 
-fn clickbait_penalty(title: &str) -> (u8, bool) {
+fn clickbait_penalty(title: &str, format: MaterialFormat) -> (u8, Option<&'static str>) {
     let exclamations = title.chars().filter(|&c| c == '!').count();
     let alpha: Vec<char> = title.chars().filter(|c| c.is_alphabetic()).collect();
     let upper_ratio = if alpha.is_empty() {
@@ -81,42 +191,61 @@ fn clickbait_penalty(title: &str) -> (u8, bool) {
         "fique rico",
         "click here",
     ];
+    let opinion_vlog_words = [
+        "precisa saber",
+        "preciso saber",
+        "do you need",
+        "you don't need",
+        "vale a pena",
+        "tier list",
+        "quanto ganha",
+        "reacting to",
+    ];
     let hype_hits = hype_words.iter().filter(|w| lower.contains(*w)).count();
+    let vlog_hits = opinion_vlog_words.iter().filter(|w| lower.contains(*w)).count();
 
     let mut penalty: u8 = 0;
+    let mut reason: Option<&'static str> = None;
     if exclamations >= 2 {
         penalty = penalty.saturating_add(20);
+        reason = Some("Título apresenta sinais de clickbait ou sensacionalismo");
     }
-    if upper_ratio > 0.55 && alpha.len() > 10 {
+    if upper_ratio > 0.55 && alpha.len() > 10 && format != MaterialFormat::Pdf {
         penalty = penalty.saturating_add(20);
+        reason = Some("Título apresenta sinais de clickbait ou sensacionalismo");
     }
     if hype_hits > 0 {
         penalty = penalty.saturating_add((hype_hits as u8).saturating_mul(18));
+        reason = Some("Título apresenta sinais de clickbait ou sensacionalismo");
     }
-    (penalty.min(55), penalty >= 20)
+    if vlog_hits > 0 {
+        penalty = penalty.saturating_add(24);
+        reason.get_or_insert("Título sugere opinião/vlog em vez de aula ou guia prático");
+    }
+    (penalty.min(55), if penalty >= 20 { reason } else { None })
 }
 
 fn score_density(candidate: &RawCandidate, content: &InspectedContent) -> (u8, Vec<String>, Vec<String>) {
     let words = content.body_text.split_whitespace().count();
     let mut score: i32 = match words {
-        0..=45 => 15,
-        46..=140 => 38,
-        141..=350 => 60,
-        351..=1200 => 76,
-        _ => 84,
+        0..=45 => 18,
+        46..=140 => 44,
+        141..=350 => 64,
+        351..=1200 => 78,
+        _ => 85,
     };
 
     let mut positives = Vec::new();
     let mut warnings = Vec::new();
 
-    if words < 90 {
-        warnings.push("Conteúdo extraído muito curto — pode ser raso ou bloqueado".into());
+    if words < 70 && candidate.format != MaterialFormat::Course {
+        warnings.push("Conteúdo extraído curto — avaliado pelos tópicos e metadados".into());
     }
     if content.headings.len() >= 3 {
         score += 12;
         positives.push(format!("Bem estruturado ({} seções/capítulos)", content.headings.len()));
     } else if !content.headings.is_empty() {
-        score += 5;
+        score += 6;
     }
     if content.code_blocks >= 2 {
         score += 10;
@@ -126,42 +255,60 @@ fn score_density(candidate: &RawCandidate, content: &InspectedContent) -> (u8, V
         score += 10;
         positives.push("Transcrição completa inspecionada".into());
     }
+    if candidate.format == MaterialFormat::Course {
+        score += 8;
+        positives.push("Curso ou trilha completa".into());
+    }
 
-    let (cb_penalty, is_clickbait) = clickbait_penalty(&candidate.title);
+    let (cb_penalty, clickbait_warn) = clickbait_penalty(&candidate.title, candidate.format);
     score -= cb_penalty as i32;
-    if is_clickbait {
-        warnings.push("Título apresenta sinais de clickbait ou sensacionalismo".into());
+    if let Some(msg) = clickbait_warn {
+        warnings.push(msg.into());
     }
 
     (score.clamp(0, 100) as u8, positives, warnings)
 }
 
-fn score_trust(candidate: &RawCandidate) -> (u8, Vec<String>, Vec<String>) {
+fn score_trust(candidate: &RawCandidate, research_intent: bool) -> (u8, Vec<String>, Vec<String>) {
     let mut score: i32 = 35;
     let mut positives = Vec::new();
     let mut warnings = Vec::new();
+    let host = extract_host(&candidate.url);
 
-    let (domain_pts, domain_label) = trusted_domain_bonus(&candidate.url);
-    score += domain_pts as i32;
-    if let Some(lbl) = domain_label {
-        positives.push(lbl.to_string());
-    }
+    let (penalty, penalty_warn) = downranked_domain_penalty(&host);
+    if penalty > 0 {
+        score = 5;
+        if let Some(w) = penalty_warn {
+            warnings.push(w.into());
+        }
+    } else {
+        let (mut domain_pts, domain_label) = trusted_domain_bonus(&candidate.url);
+        if is_preprint_domain(&host) {
+            domain_pts = if research_intent { 34 } else { 14 };
+        }
+        score += domain_pts as i32;
+        if let Some(lbl) = domain_label {
+            if !matches!(lbl, "YouTube") {
+                positives.push(lbl.to_string());
+            }
+        }
 
-    if candidate
-        .author_or_channel
-        .as_deref()
-        .map(|s| !s.trim().is_empty())
-        .unwrap_or(false)
-    {
-        score += 8;
-    }
+        if candidate
+            .author_or_channel
+            .as_deref()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false)
+        {
+            score += 8;
+        }
 
-    if let Some(eng) = candidate.engagement_signal {
-        if eng >= 500 {
-            score += 18;
-            positives.push("Alto sinal de relevância na comunidade".into());
-        } else if eng >= 50 {
-            score += 10;
+        if let Some(eng) = candidate.engagement_signal {
+            if eng >= 500 {
+                score += 18;
+                positives.push("Alto sinal de relevância na comunidade".into());
+            } else if eng >= 50 {
+                score += 10;
+            }
         }
     }
 
@@ -173,6 +320,9 @@ fn score_trust(candidate: &RawCandidate) -> (u8, Vec<String>, Vec<String>) {
             positives.push(format!("Atualizado ({})", year));
         } else if age <= 5 {
             score += 6;
+        } else if is_evergreen_book_domain(&host) {
+            // Classic textbooks remain relevant across decades
+            score += 2;
         } else {
             score -= 8;
             warnings.push(format!("Material publicado em {} — verifique se ainda está atual", year));
@@ -187,6 +337,7 @@ fn score_study_fit(
     content: &InspectedContent,
     language_filter: LanguageFilter,
     level: DifficultyLevel,
+    research_intent: bool,
 ) -> (u8, bool, Vec<String>) {
     let lang = if !content.detected_language.is_empty() {
         content.detected_language.as_str()
@@ -209,14 +360,38 @@ fn score_study_fit(
     if candidate.is_free {
         score += 20;
     } else {
-        warnings.push("Acesso parcial ou pago — verifique antes de começar".into());
+        warnings.push("Acesso parcial ou pago — verifique disponibilidade antes de começar".into());
     }
 
-    if let Some(mins) = content.estimated_minutes.or(candidate.duration_minutes) {
+    let host = extract_host(&candidate.url);
+    if downranked_domain_penalty(&host).0 > 0 {
+        score -= 28;
+    }
+    if !research_intent && is_preprint_domain(&host) {
+        score -= 24;
+        warnings.push("Preprint acadêmico avançado — priorizando cursos e guias práticos".into());
+    }
+
+    if candidate.format == MaterialFormat::Video {
+        if let Some(mins) = content.estimated_minutes.or(candidate.duration_minutes) {
+            if mins >= 15 {
+                score += 14;
+            } else if mins >= 6 {
+                score += 10;
+            } else {
+                score -= 10;
+                warnings.push("Vídeo curto (< 6 min) — pode ser superficial".into());
+            }
+        } else {
+            score += 4;
+        }
+    } else if candidate.format == MaterialFormat::Course {
+        score += 14;
+    } else if let Some(mins) = content.estimated_minutes.or(candidate.duration_minutes) {
         if (4..=120).contains(&mins) {
             score += 12;
-        } else if mins > 180 {
-            score += 6;
+        } else if mins > 120 {
+            score += 8;
         }
     } else {
         score += 6;
@@ -229,6 +404,7 @@ fn score_study_fit(
                 combined.contains("beginner")
                     || combined.contains("iniciante")
                     || combined.contains("basics")
+                    || combined.contains("basico")
                     || combined.contains("fundamentos")
                     || combined.contains("introduction")
                     || combined.contains("introducao")
@@ -285,28 +461,178 @@ fn format_estimated_label(candidate: &RawCandidate, content: &InspectedContent) 
 fn compute_coverage_score(
     title: &str,
     body_text: &str,
+    headings: &[String],
     groups: &[Vec<String>],
-) -> u8 {
+) -> (u8, usize) {
     if groups.is_empty() {
-        return 65;
+        return (65, 0);
     }
-    let body_norm = fold_accents(body_text);
+    let combined_norm = fold_accents(&format!("{}\n{}\n{}", title, headings.join("\n"), body_text));
     let title_norm = fold_accents(title);
 
-    let body_matches = groups
+    let matched_groups = groups
         .iter()
-        .filter(|g| g.iter().any(|v| contains_concept_word(&body_norm, v)))
+        .filter(|g| g.iter().any(|v| contains_concept_word(&combined_norm, v)))
         .count();
     let title_hits = groups
         .iter()
         .filter(|g| g.iter().any(|v| contains_concept_word(&title_norm, v)))
         .count();
 
-    let ratio = body_matches as f32 / groups.len() as f32;
+    if matched_groups == 0 {
+        return (0, 0);
+    }
+
+    // Strict multi-concept relevance gate: matching <= 1 concept on a multi-concept query is off-topic
+    if groups.len() >= 2 && (matched_groups <= 1 || matched_groups * 2 <= groups.len()) {
+        let capped = ((matched_groups as f32 / groups.len() as f32) * 35.0)
+            .round()
+            .min(22.0) as u8;
+        return (capped, matched_groups);
+    }
+
+    let ratio = matched_groups as f32 / groups.len() as f32;
     let title_ratio = title_hits as f32 / groups.len() as f32;
-    ((ratio * 85.0) + (title_ratio * 15.0))
+    let score = ((ratio * 74.0) + (title_ratio * 26.0))
         .round()
-        .clamp(0.0, 100.0) as u8
+        .clamp(0.0, 100.0) as u8;
+    (score, matched_groups)
+}
+
+fn clean_display_line(raw: &str, max_chars: usize) -> String {
+    let mut cleaned = raw.trim().to_string();
+    // Strip markdown links [label](url) -> label and image badges ![alt](url)
+    if let Ok(re_img) = Regex::new(r"!\[[^\]]*\]\([^)]*\)") {
+        cleaned = re_img.replace_all(&cleaned, "").into_owned();
+    }
+    if let Ok(re_link) = Regex::new(r"\[([^\]]+)\]\([^)]+\)") {
+        cleaned = re_link.replace_all(&cleaned, "$1").into_owned();
+    }
+    if let Ok(re_wiki) = Regex::new(r"\[(?:editar|edit|citation needed|\d+)\]") {
+        cleaned = re_wiki.replace_all(&cleaned, "").into_owned();
+    }
+    cleaned = cleaned
+        .trim_start_matches(['#', '*', '-', '•', '>', ' '])
+        .replace("**", "")
+        .replace("__", "")
+        .replace('`', "");
+    let collapsed: String = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let count = collapsed.chars().count();
+    if count <= max_chars {
+        return collapsed;
+    }
+    let slice: String = collapsed.chars().take(max_chars.saturating_sub(3)).collect();
+    if let Some(pos) = slice.rfind(' ') {
+        if pos >= max_chars / 2 {
+            return format!("{}...", slice[..pos].trim_end());
+        }
+    }
+    format!("{}...", slice.trim_end())
+}
+
+fn is_useful_heading(h: &str) -> bool {
+    let norm = fold_accents(h);
+    let junk = [
+        "references",
+        "referencias",
+        "see also",
+        "ver tambem",
+        "external links",
+        "ligacoes externas",
+        "table of contents",
+        "contents",
+        "navigation",
+        "menu",
+        "comments",
+        "leave a reply",
+        "related posts",
+        "share this",
+        "bibliography",
+        "notes",
+    ];
+    let clean = clean_display_line(h, 90);
+    clean.len() >= 3 && !junk.iter().any(|j| norm == *j || norm.starts_with(j))
+}
+
+fn build_crisp_delivers(
+    matched: &[String],
+    headings: &[String],
+    snippet: &str,
+    body_text: &str,
+) -> Vec<String> {
+    let mut delivers = Vec::new();
+    let useful_headings: Vec<String> = headings
+        .iter()
+        .filter(|h| is_useful_heading(h))
+        .map(|h| clean_display_line(h, 80))
+        .filter(|h| !h.is_empty())
+        .collect();
+
+    if !matched.is_empty() {
+        let preview: Vec<String> = matched.iter().take(4).cloned().collect();
+        delivers.push(clean_display_line(
+            &format!("Cobre: {}", preview.join(", ")),
+            90,
+        ));
+    }
+
+    if useful_headings.len() >= 3 {
+        let mut short_topics = Vec::new();
+        for h in &useful_headings {
+            let short = clean_display_line(h, 28);
+            if !short.is_empty() && !short_topics.contains(&short) {
+                short_topics.push(short);
+                if short_topics.len() >= 3 {
+                    break;
+                }
+            }
+        }
+        let joined = short_topics.join(" · ");
+        delivers.push(clean_display_line(&format!("Tópicos: {}", joined), 92));
+    } else {
+        for h in useful_headings.iter().take(2) {
+            if delivers.len() >= 3 {
+                break;
+            }
+            delivers.push(clean_display_line(&format!("Seção: {}", h), 90));
+        }
+    }
+
+    if delivers.len() < 3 {
+        let candidate_summary = if !snippet.trim().is_empty() {
+            snippet.trim()
+        } else {
+            body_text
+                .lines()
+                .map(str::trim)
+                .find(|l| l.len() >= 35)
+                .unwrap_or("")
+        };
+        let clean_sum = clean_display_line(candidate_summary, 90);
+        if !clean_sum.is_empty()
+            && !delivers.iter().any(|d| d.contains(&clean_sum[..clean_sum.len().min(24)]))
+        {
+            delivers.push(clean_sum);
+        }
+    }
+
+    delivers.truncate(3);
+    delivers
+}
+
+fn clean_preview_text(body_text: &str) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for raw_line in body_text.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let cleaned = clean_display_line(trimmed, 400);
+        if !cleaned.is_empty() {
+            lines.push(cleaned);
+        }
+    }
+    lines.join("\n").chars().take(4000).collect()
 }
 
 pub fn score_candidate(
@@ -327,13 +653,34 @@ pub fn score_candidate_grouped(
     language: LanguageFilter,
     level: DifficultyLevel,
 ) -> ScoreOutcome {
-    let combined_for_match = format!("{}\n{}", candidate.title, content.body_text);
+    score_candidate_with_context(
+        candidate,
+        content,
+        groups,
+        language,
+        level,
+        &SearchScoringContext::default(),
+    )
+}
+
+pub fn score_candidate_with_context(
+    candidate: &RawCandidate,
+    content: &InspectedContent,
+    groups: &[Vec<String>],
+    language: LanguageFilter,
+    level: DifficultyLevel,
+    ctx: &SearchScoringContext<'_>,
+) -> ScoreOutcome {
+    let research_intent = is_academic_research_intent(ctx.raw_query, ctx.requested_formats, level);
+    let combined_for_match = format!("{}\n{}\n{}", candidate.title, content.headings.join("\n"), content.body_text);
     let (matched, missing, excerpts) = find_evidence_excerpts_grouped(&combined_for_match, groups, 4);
-    let coverage_score = compute_coverage_score(&candidate.title, &content.body_text, groups);
+    let (coverage_score, matched_groups) =
+        compute_coverage_score(&candidate.title, &content.body_text, &content.headings, groups);
 
     let (density_score, mut why_passed, mut warnings) = score_density(candidate, content);
-    let (trust_score, trust_pos, trust_warn) = score_trust(candidate);
-    let (fit_score, lang_matches, fit_warn) = score_study_fit(candidate, content, language, level);
+    let (trust_score, trust_pos, trust_warn) = score_trust(candidate, research_intent);
+    let (fit_score, lang_matches, fit_warn) =
+        score_study_fit(candidate, content, language, level, research_intent);
 
     why_passed.extend(trust_pos);
     warnings.extend(content.extraction_warnings.clone());
@@ -345,12 +692,18 @@ pub fn score_candidate_grouped(
         warnings.push(format!("Não menciona diretamente: {}", missing_preview.join(", ")));
     }
 
-    let total: u8 = ((coverage_score as f32 * 0.40)
-        + (density_score as f32 * 0.25)
+    let mut total: u8 = ((coverage_score as f32 * 0.42)
+        + (density_score as f32 * 0.23)
         + (trust_score as f32 * 0.20)
         + (fit_score as f32 * 0.15))
         .round()
         .clamp(0.0, 100.0) as u8;
+
+    let multi_concept_fail =
+        groups.len() >= 2 && (matched_groups <= 1 || matched_groups * 2 <= groups.len());
+    if multi_concept_fail {
+        total = total.min(38);
+    }
 
     let detected_lang = if !content.detected_language.is_empty() {
         content.detected_language.clone()
@@ -373,7 +726,15 @@ pub fn score_candidate_grouped(
     }
 
     if total < DISCARD_THRESHOLD {
-        let reason = if coverage_score < 25 && !groups.is_empty() {
+        let reason = if multi_concept_fail {
+            let missing_preview: Vec<String> = missing.iter().take(3).cloned().collect();
+            format!(
+                "Aborda apenas {} de {} conceitos pedidos (faltou: {})",
+                matched_groups,
+                groups.len(),
+                missing_preview.join(", ")
+            )
+        } else if coverage_score < 25 && !groups.is_empty() {
             "Não aborda os conceitos pedidos no corpo do material".to_string()
         } else if density_score < 35 {
             "Conteúdo muito raso ou com sinais de clickbait".to_string()
@@ -390,23 +751,13 @@ pub fn score_candidate_grouped(
         });
     }
 
-    let mut delivers = Vec::new();
-    if !matched.is_empty() {
-        let preview: Vec<String> = matched.iter().take(6).cloned().collect();
-        delivers.push(format!("Cobre no conteúdo real: {}", preview.join(", ")));
-    }
-    for h in content.headings.iter().take(3) {
-        delivers.push(format!("Seção: {}", h));
-    }
-    if delivers.is_empty() && !candidate.snippet.trim().is_empty() {
-        delivers.push(candidate.snippet.chars().take(160).collect());
-    }
+    let delivers = build_crisp_delivers(&matched, &content.headings, &candidate.snippet, &content.body_text);
 
     if why_passed.is_empty() {
         why_passed.push("Conteúdo inspecionado e alinhado ao objetivo".into());
     }
 
-    let preview: String = content.body_text.chars().take(4000).collect();
+    let preview = clean_preview_text(&content.body_text);
 
     ScoreOutcome::Approved(MaterialCard {
         id: Uuid::new_v4().to_string(),
@@ -448,13 +799,17 @@ pub fn score_direct_url(
         match score_candidate_grouped(candidate, content, &groups, language, level) {
             ScoreOutcome::Approved(card) => return card,
             ScoreOutcome::Discarded(d) => {
-                let coverage_score =
-                    compute_coverage_score(&candidate.title, &content.body_text, &groups);
+                let (coverage_score, _) = compute_coverage_score(
+                    &candidate.title,
+                    &content.body_text,
+                    &content.headings,
+                    &groups,
+                );
                 let (density_score, mut why_passed, mut warnings) =
                     score_density(candidate, content);
-                let (trust_score, trust_pos, trust_warn) = score_trust(candidate);
+                let (trust_score, trust_pos, trust_warn) = score_trust(candidate, true);
                 let (fit_score, _, fit_warn) =
-                    score_study_fit(candidate, content, language, level);
+                    score_study_fit(candidate, content, language, level, true);
                 why_passed.extend(trust_pos);
                 warnings.push(format!("Abaixo do crivo: {}", d.reason));
                 warnings.extend(content.extraction_warnings.clone());
@@ -463,13 +818,12 @@ pub fn score_direct_url(
 
                 let (matched, _, excerpts) =
                     find_evidence_excerpts_grouped(&content.body_text, &groups, 4);
-                let mut delivers = Vec::new();
-                if !matched.is_empty() {
-                    delivers.push(format!("Cobre no conteúdo real: {}", matched.join(", ")));
-                }
-                for h in content.headings.iter().take(4) {
-                    delivers.push(format!("Seção: {}", h));
-                }
+                let delivers = build_crisp_delivers(
+                    &matched,
+                    &content.headings,
+                    &candidate.snippet,
+                    &content.body_text,
+                );
 
                 return MaterialCard {
                     id: Uuid::new_v4().to_string(),
@@ -498,7 +852,7 @@ pub fn score_direct_url(
                     warnings,
                     why_passed,
                     excerpts,
-                    extracted_text_preview: content.body_text.chars().take(4000).collect(),
+                    extracted_text_preview: clean_preview_text(&content.body_text),
                 };
             }
         }
@@ -506,8 +860,8 @@ pub fn score_direct_url(
 
     // Query-less direct URL mode: 45% Density / 35% Trust / 20% Study Fit
     let (density_score, mut why_passed, mut warnings) = score_density(candidate, content);
-    let (trust_score, trust_pos, trust_warn) = score_trust(candidate);
-    let (fit_score, _, fit_warn) = score_study_fit(candidate, content, language, level);
+    let (trust_score, trust_pos, trust_warn) = score_trust(candidate, true);
+    let (fit_score, _, fit_warn) = score_study_fit(candidate, content, language, level, true);
 
     why_passed.extend(trust_pos);
     warnings.extend(content.extraction_warnings.clone());
@@ -523,11 +877,12 @@ pub fn score_direct_url(
     let mut delivers: Vec<String> = content
         .headings
         .iter()
-        .take(5)
-        .map(|h| format!("Tópico extraído: {}", h))
+        .filter(|h| is_useful_heading(h))
+        .take(3)
+        .map(|h| clean_display_line(&format!("Tópico extraído: {}", h), 90))
         .collect();
     if delivers.is_empty() && !content.body_text.trim().is_empty() {
-        delivers.push(content.body_text.chars().take(180).collect());
+        delivers.push(clean_display_line(&content.body_text, 90));
     }
 
     if why_passed.is_empty() {
@@ -561,7 +916,7 @@ pub fn score_direct_url(
         warnings,
         why_passed,
         excerpts: vec![],
-        extracted_text_preview: content.body_text.chars().take(4000).collect(),
+        extracted_text_preview: clean_preview_text(&content.body_text),
     }
 }
 
@@ -762,5 +1117,181 @@ mod tests {
             "expected non-zero real coverage, got {:?}",
             card.breakdown.coverage
         );
+    }
+
+    #[test]
+    fn test_strict_multi_concept_gate_discards_single_concept_off_topic_material() {
+        let groups = vec![
+            vec!["matematica".into(), "mathematics".into(), "math".into()],
+            vec!["programacao".into(), "programming".into(), "programmers".into()],
+        ];
+
+        // Generic programming tutorial with ZERO mention of math
+        let generic_prog = make_candidate(
+            "Complete Rust Programming Guide for Beginners",
+            "https://doc.rust-lang.org/book/ch01.html",
+        );
+        let generic_content = InspectedContent {
+            body_text: "Learn Rust programming variables, loops, ownership, structs and functions with practical code examples. ".repeat(15),
+            headings: vec!["Variables".into(), "Ownership".into(), "Structs".into()],
+            code_blocks: 5,
+            has_transcript: false,
+            detected_language: "EN".into(),
+            estimated_minutes: Some(25),
+            extraction_warnings: vec![],
+        };
+        match score_candidate_grouped(
+            &generic_prog,
+            &generic_content,
+            &groups,
+            LanguageFilter::Both,
+            DifficultyLevel::Any,
+        ) {
+            ScoreOutcome::Discarded(d) => {
+                assert!(d.score < DISCARD_THRESHOLD);
+                assert!(d.reason.contains("1 de 2"));
+            }
+            ScoreOutcome::Approved(c) => {
+                panic!("off-topic programming-only doc should be discarded, got score {}", c.score)
+            }
+        }
+
+        // Real Math for Programmers course matching BOTH concepts
+        let real_course = make_candidate(
+            "Mathematics for Programmers — FreeCodeCamp Full Course",
+            "https://www.freecodecamp.org/news/maths-for-programmers/",
+        );
+        let real_content = InspectedContent {
+            body_text: "This course teaches discrete math, binary logic, linear algebra and probability specifically for programmers and software developers. ".repeat(14),
+            headings: vec![
+                "## **Discrete Math & Logic**".into(),
+                "Linear Algebra [for Games](https://example.com)".into(),
+                "Probability and Big-O".into(),
+            ],
+            code_blocks: 2,
+            has_transcript: false,
+            detected_language: "EN".into(),
+            estimated_minutes: Some(45),
+            extraction_warnings: vec![],
+        };
+        match score_candidate_grouped(
+            &real_course,
+            &real_content,
+            &groups,
+            LanguageFilter::Both,
+            DifficultyLevel::Any,
+        ) {
+            ScoreOutcome::Approved(card) => {
+                assert!(card.score >= 80, "expected >= 80, got {}", card.score);
+                assert!(card.delivers.len() <= 3);
+                for line in &card.delivers {
+                    assert!(line.chars().count() <= 95, "line too long: {}", line);
+                    assert!(!line.contains("##"));
+                    assert!(!line.contains("**"));
+                    assert!(!line.contains("https://"));
+                }
+            }
+            ScoreOutcome::Discarded(d) => panic!("real course should approve: {}", d.reason),
+        }
+    }
+
+    #[test]
+    fn test_wikipedia_is_downranked_and_loses_to_educational_sources() {
+        assert_eq!(trusted_domain_bonus("https://pt.wikipedia.org/wiki/Matem%C3%A1tica").0, 0);
+        assert_eq!(trusted_domain_bonus("https://ocw.mit.edu/courses/6-042j/").0, 34);
+
+        let groups = vec![
+            vec!["matematica".into(), "mathematics".into(), "math".into()],
+            vec!["programacao".into(), "programming".into(), "computer science".into()],
+        ];
+
+        let mut wiki = make_candidate("Matemática e programação", "https://pt.wikipedia.org/wiki/Matematica");
+        wiki.engagement_signal = Some(300);
+        let wiki_content = InspectedContent {
+            body_text: "A matemática é a ciência do raciocínio lógico e abstrato usada na programação. ".repeat(15),
+            headings: vec!["História [editar]".into(), "Referências".into()],
+            code_blocks: 0,
+            has_transcript: false,
+            detected_language: "PT".into(),
+            estimated_minutes: Some(15),
+            extraction_warnings: vec![],
+        };
+
+        let mit = make_candidate(
+            "Mathematics for Computer Science",
+            "https://ocw.mit.edu/courses/6-042j/",
+        );
+        let mit_content = InspectedContent {
+            body_text: "MIT OpenCourseWare course covering proofs, discrete mathematics, graphs and probability for computer science. ".repeat(14),
+            headings: vec!["Proofs".into(), "Graph Theory".into(), "Probability".into()],
+            code_blocks: 1,
+            has_transcript: false,
+            detected_language: "EN".into(),
+            estimated_minutes: Some(60),
+            extraction_warnings: vec![],
+        };
+
+        let wiki_score = match score_candidate_grouped(&wiki, &wiki_content, &groups, LanguageFilter::Both, DifficultyLevel::Any) {
+            ScoreOutcome::Approved(c) => c.score,
+            ScoreOutcome::Discarded(d) => d.score,
+        };
+        let mit_score = match score_candidate_grouped(&mit, &mit_content, &groups, LanguageFilter::Both, DifficultyLevel::Any) {
+            ScoreOutcome::Approved(c) => c.score,
+            ScoreOutcome::Discarded(d) => panic!("MIT should pass: {}", d.reason),
+        };
+        assert!(mit_score > wiki_score + 15, "MIT ({}) should beat Wikipedia ({}) decisively", mit_score, wiki_score);
+    }
+
+    #[test]
+    fn test_arxiv_is_downranked_for_practical_query_and_boosted_for_pdf_or_research() {
+        let groups = vec![
+            vec!["matematica".into(), "mathematics".into()],
+            vec!["programacao".into(), "programming".into()],
+        ];
+        let arxiv = make_candidate(
+            "Algebraic Geometry in Mathematical Programming",
+            "https://arxiv.org/abs/2401.00001",
+        );
+        let content = InspectedContent {
+            body_text: "This paper studies algebraic mathematics for programming optimization problems. ".repeat(12),
+            headings: vec!["1. Introduction".into(), "2. Theorems".into()],
+            code_blocks: 0,
+            has_transcript: false,
+            detected_language: "EN".into(),
+            estimated_minutes: Some(25),
+            extraction_warnings: vec![],
+        };
+
+        let practical_score = match score_candidate_with_context(
+            &arxiv,
+            &content,
+            &groups,
+            LanguageFilter::Both,
+            DifficultyLevel::Beginner,
+            &SearchScoringContext {
+                raw_query: "matematica para programacao",
+                requested_formats: &[],
+            },
+        ) {
+            ScoreOutcome::Approved(c) => c.score,
+            ScoreOutcome::Discarded(d) => d.score,
+        };
+
+        let pdf_score = match score_candidate_with_context(
+            &arxiv,
+            &content,
+            &groups,
+            LanguageFilter::Both,
+            DifficultyLevel::Any,
+            &SearchScoringContext {
+                raw_query: "matematica para programacao",
+                requested_formats: &[MaterialFormat::Pdf],
+            },
+        ) {
+            ScoreOutcome::Approved(c) => c.score,
+            ScoreOutcome::Discarded(d) => d.score,
+        };
+
+        assert!(pdf_score > practical_score, "PDF/research mode ({}) should score arXiv higher than practical beginner mode ({})", pdf_score, practical_score);
     }
 }
