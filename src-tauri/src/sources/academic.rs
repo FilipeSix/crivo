@@ -1,10 +1,14 @@
+use std::time::Duration;
+
 use async_trait::async_trait;
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use serde_json::Value;
 
 use crate::models::{InspectedContent, MaterialFormat, RawCandidate};
-use crate::sources::{SourceAdapter, SourceError};
+use crate::sources::{
+    is_safe_http_url, AdapterSearchOutput, SearchQuerySet, SourceAdapter, SourceError,
+};
 use crate::text::detect_language;
 
 pub const MAX_PDF_BYTES: usize = 5 * 1024 * 1024;
@@ -23,82 +27,120 @@ impl AcademicAdapter {
         &self,
         url: &str,
     ) -> Result<(RawCandidate, InspectedContent), SourceError> {
-        let pdf_url = if url.contains("arxiv.org/abs/") {
-            url.replace("/abs/", "/pdf/")
+        let mut candidate = if let Some(arxiv_id) = extract_arxiv_id(url) {
+            if let Ok(mut list) = self.fetch_arxiv_by_id(&arxiv_id).await {
+                if let Some(found) = list.pop() {
+                    found
+                } else {
+                    fallback_pdf_candidate(url)
+                }
+            } else {
+                fallback_pdf_candidate(url)
+            }
         } else {
-            url.to_string()
+            fallback_pdf_candidate(url)
         };
 
-        let candidate = RawCandidate {
-            url: url.to_string(),
-            title: url
-                .split('/')
-                .next_back()
-                .unwrap_or("Documento PDF")
-                .to_string(),
-            source_id: "academic".into(),
-            source_label: if url.contains("arxiv.org") {
-                "arXiv PDF".into()
+        if candidate.extra_url.is_none() {
+            candidate.extra_url = Some(if url.contains("arxiv.org/abs/") {
+                url.replace("/abs/", "/pdf/")
             } else {
-                "PDF Público".into()
-            },
-            format: MaterialFormat::Pdf,
-            author_or_channel: None,
-            published_year: None,
-            language_hint: None,
-            snippet: String::new(),
-            duration_minutes: None,
-            pages_estimate: None,
-            engagement_signal: None,
-            is_free: true,
-            extra_url: Some(pdf_url),
-        };
+                url.to_string()
+            });
+        }
 
         let inspected = self.inspect(&candidate).await?;
+        if inspected.body_text.trim().is_empty() {
+            return Err(SourceError::Http(
+                "Não foi possível baixar nem extrair conteúdo deste PDF.".into(),
+            ));
+        }
         Ok((candidate, inspected))
     }
 
-    async fn search_arxiv(&self, query: &str, limit: usize) -> Vec<RawCandidate> {
+    async fn fetch_arxiv_by_id(&self, arxiv_id: &str) -> Result<Vec<RawCandidate>, SourceError> {
+        let url = format!(
+            "https://export.arxiv.org/api/query?id_list={}",
+            urlencoding::encode(arxiv_id)
+        );
+        let resp = tokio::time::timeout(
+            Duration::from_secs(6),
+            self.client
+                .get(&url)
+                .header("User-Agent", "CrivoStudyRadar/0.1")
+                .send(),
+        )
+        .await
+        .map_err(|_| SourceError::Timeout)?
+        .map_err(|e| SourceError::Http(e.to_string()))?;
+
+        if !resp.status().is_success() {
+            return Err(SourceError::Http(format!("arXiv HTTP {}", resp.status())));
+        }
+        let xml = resp
+            .text()
+            .await
+            .map_err(|e| SourceError::Http(e.to_string()))?;
+        Ok(parse_arxiv_atom(&xml))
+    }
+
+    async fn search_arxiv(&self, query: &str, limit: usize) -> Result<Vec<RawCandidate>, SourceError> {
         let url = format!(
             "https://export.arxiv.org/api/query?search_query=all:{}&start=0&max_results={}",
             urlencoding::encode(query),
             limit
         );
-        let Ok(resp) = self
-            .client
-            .get(&url)
-            .header("User-Agent", "CrivoStudyRadar/0.1")
-            .send()
+        let resp = tokio::time::timeout(
+            Duration::from_millis(6500),
+            self.client
+                .get(&url)
+                .header("User-Agent", "CrivoStudyRadar/0.1")
+                .send(),
+        )
+        .await
+        .map_err(|_| SourceError::Timeout)?
+        .map_err(|e| SourceError::Http(e.to_string()))?;
+
+        if !resp.status().is_success() {
+            return Err(SourceError::Http(format!("arXiv HTTP {}", resp.status())));
+        }
+        let xml = resp
+            .text()
             .await
-        else {
-            return vec![];
-        };
-        let Ok(xml) = resp.text().await else {
-            return vec![];
-        };
-        parse_arxiv_atom(&xml)
+            .map_err(|e| SourceError::Http(e.to_string()))?;
+        Ok(parse_arxiv_atom(&xml))
     }
 
-    async fn search_openalex(&self, query: &str, limit: usize) -> Vec<RawCandidate> {
+    async fn search_openalex(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<RawCandidate>, SourceError> {
         let url = format!(
             "https://api.openalex.org/works?search={}&filter=is_oa:true&per-page={}",
             urlencoding::encode(query),
             limit
         );
-        let Ok(resp) = self
-            .client
-            .get(&url)
-            .header("User-Agent", "CrivoStudyRadar/0.1 (mailto:local@crivo.app)")
-            .send()
+        let resp = tokio::time::timeout(
+            Duration::from_millis(6500),
+            self.client
+                .get(&url)
+                .header("User-Agent", "CrivoStudyRadar/0.1 (mailto:local@crivo.app)")
+                .send(),
+        )
+        .await
+        .map_err(|_| SourceError::Timeout)?
+        .map_err(|e| SourceError::Http(e.to_string()))?;
+
+        if !resp.status().is_success() {
+            return Err(SourceError::Http(format!("OpenAlex HTTP {}", resp.status())));
+        }
+        let val = resp
+            .json::<Value>()
             .await
-        else {
-            return vec![];
-        };
-        let Ok(val) = resp.json::<Value>().await else {
-            return vec![];
-        };
+            .map_err(|e| SourceError::Parse(e.to_string()))?;
         let Some(arr) = val.get("results").and_then(Value::as_array) else {
-            return vec![];
+            return Ok(vec![]);
         };
 
         let mut out = Vec::new();
@@ -111,7 +153,7 @@ impl AcademicAdapter {
                 .and_then(Value::as_str)
                 .or_else(|| item.get("id").and_then(Value::as_str))
                 .unwrap_or_default();
-            if oa_url.is_empty() {
+            if !is_safe_http_url(oa_url) {
                 continue;
             }
             let year = item
@@ -146,8 +188,84 @@ impl AcademicAdapter {
                 },
             });
         }
-        out
+        Ok(out)
     }
+}
+
+fn fallback_pdf_candidate(url: &str) -> RawCandidate {
+    RawCandidate {
+        url: url.to_string(),
+        title: url
+            .split('/')
+            .next_back()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Documento PDF")
+            .to_string(),
+        source_id: "academic".into(),
+        source_label: if url.contains("arxiv.org") {
+            "arXiv PDF".into()
+        } else {
+            "PDF Público".into()
+        },
+        format: MaterialFormat::Pdf,
+        author_or_channel: None,
+        published_year: None,
+        language_hint: None,
+        snippet: String::new(),
+        duration_minutes: None,
+        pages_estimate: None,
+        engagement_signal: None,
+        is_free: true,
+        extra_url: Some(if url.contains("arxiv.org/abs/") {
+            url.replace("/abs/", "/pdf/")
+        } else {
+            url.to_string()
+        }),
+    }
+}
+
+fn extract_arxiv_id(url: &str) -> Option<String> {
+    let lower = url.to_lowercase();
+    if !lower.contains("arxiv.org/") {
+        return None;
+    }
+    let after = url
+        .split("/abs/")
+        .nth(1)
+        .or_else(|| url.split("/pdf/").nth(1))?;
+    let clean = after
+        .split(['?', '#'])
+        .next()?
+        .trim_end_matches(".pdf")
+        .trim();
+    if clean.is_empty() {
+        None
+    } else {
+        Some(clean.to_string())
+    }
+}
+
+pub async fn download_bytes_bounded(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, String> {
+    if let Some(len) = resp.content_length() {
+        if len as usize > max_bytes {
+            return Err("PDF excede limite de 5 MB — avaliado pelo resumo/metadados".into());
+        }
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("Falha ao baixar PDF: {}", e))?
+    {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return Err("PDF excede limite de 5 MB — avaliado pelo resumo/metadados".into());
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
 }
 
 #[async_trait]
@@ -162,23 +280,43 @@ impl SourceAdapter for AcademicAdapter {
 
     async fn search(
         &self,
-        queries: &[String],
+        queries: &SearchQuerySet,
         limit: usize,
-    ) -> Result<Vec<RawCandidate>, SourceError> {
-        let mut results = Vec::new();
-        let primary = queries.last().or_else(|| queries.first()).cloned().unwrap_or_default();
-        if primary.is_empty() {
-            return Ok(results);
+    ) -> Result<AdapterSearchOutput, SourceError> {
+        let Some(primary) = queries.prefer_en() else {
+            return Ok(AdapterSearchOutput::default());
+        };
+
+        let (arxiv_res, openalex_res) = tokio::join!(
+            self.search_arxiv(primary, limit.min(3)),
+            self.search_openalex(primary, limit.min(3))
+        );
+
+        let mut output = AdapterSearchOutput::default();
+        let mut arxiv = Vec::new();
+        let mut openalex = Vec::new();
+
+        match arxiv_res {
+            Ok(v) => arxiv = v,
+            Err(e) => output.warnings.push(format!("arXiv indisponível ({})", e)),
+        }
+        match openalex_res {
+            Ok(v) => openalex = v,
+            Err(e) => output.warnings.push(format!("OpenAlex indisponível ({})", e)),
         }
 
-        let (arxiv, openalex) = tokio::join!(
-            self.search_arxiv(&primary, limit.min(3)),
-            self.search_openalex(&primary, limit.min(3))
-        );
-        results.extend(arxiv);
-        results.extend(openalex);
-        results.truncate(limit);
-        Ok(results)
+        // Interleave arXiv and OpenAlex fairly
+        let max_len = arxiv.len().max(openalex.len());
+        for i in 0..max_len {
+            if let Some(item) = arxiv.get(i) {
+                output.candidates.push(item.clone());
+            }
+            if let Some(item) = openalex.get(i) {
+                output.candidates.push(item.clone());
+            }
+        }
+        output.candidates.truncate(limit);
+        Ok(output)
     }
 
     async fn inspect(&self, candidate: &RawCandidate) -> Result<InspectedContent, SourceError> {
@@ -186,23 +324,47 @@ impl SourceAdapter for AcademicAdapter {
         let mut body_text = candidate.snippet.clone();
 
         if let Some(ref pdf_url) = candidate.extra_url {
-            if let Ok(resp) = self
+            match self
                 .client
                 .get(pdf_url)
                 .header("User-Agent", "CrivoStudyRadar/0.1")
                 .send()
                 .await
             {
-                let content_len = resp.content_length().unwrap_or(0) as usize;
-                if content_len > MAX_PDF_BYTES {
+                Ok(resp) if resp.status().is_success() => {
+                    match download_bytes_bounded(resp, MAX_PDF_BYTES).await {
+                        Ok(bytes) => {
+                            let fallback = candidate.snippet.clone();
+                            let parsed = tokio::task::spawn_blocking(move || {
+                                extract_pdf_text_bounded(&bytes, &fallback)
+                            })
+                            .await;
+                            match parsed {
+                                Ok((extracted, pdf_warnings)) => {
+                                    body_text = extracted;
+                                    warnings.extend(pdf_warnings);
+                                }
+                                Err(_) => {
+                                    warnings.push(
+                                        "Falha interna ao ler PDF — avaliado pelo resumo/metadados"
+                                            .into(),
+                                    );
+                                }
+                            }
+                        }
+                        Err(msg) => warnings.push(msg),
+                    }
+                }
+                Ok(resp) => {
+                    warnings.push(format!(
+                        "PDF retornou HTTP {} — avaliado pelo resumo/metadados",
+                        resp.status()
+                    ));
+                }
+                Err(_) => {
                     warnings.push(
-                        "PDF excede limite de 5 MB — avaliado pelo resumo/metadados".into(),
+                        "Não foi possível baixar o PDF — avaliado pelo resumo/metadados".into(),
                     );
-                } else if let Ok(bytes) = resp.bytes().await {
-                    let (extracted, pdf_warnings) =
-                        extract_pdf_text_bounded(&bytes, &candidate.snippet);
-                    body_text = extracted;
-                    warnings.extend(pdf_warnings);
                 }
             }
         }
@@ -345,6 +507,14 @@ pub fn parse_arxiv_atom(xml: &str) -> Vec<RawCandidate> {
     out
 }
 
+pub fn normalize_pdf_lines(raw: &str) -> String {
+    raw.lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub fn extract_pdf_text_bounded(bytes: &[u8], fallback_abstract: &str) -> (String, Vec<String>) {
     if bytes.len() > MAX_PDF_BYTES {
         return (
@@ -372,7 +542,7 @@ pub fn extract_pdf_text_bounded(bytes: &[u8], fallback_abstract: &str) -> (Strin
 
     let pages: Vec<u32> = doc.get_pages().keys().copied().take(MAX_PDF_PAGES).collect();
     let extracted = doc.extract_text(&pages).unwrap_or_default();
-    let clean = collapse_ws(&extracted);
+    let clean = normalize_pdf_lines(&extracted);
 
     if clean.len() < 80 {
         return (
@@ -389,7 +559,7 @@ pub fn extract_pdf_text_bounded(bytes: &[u8], fallback_abstract: &str) -> (Strin
     (combined, vec![])
 }
 
-fn extract_pdf_headings(text: &str) -> Vec<String> {
+pub fn extract_pdf_headings(text: &str) -> Vec<String> {
     text.lines()
         .map(str::trim)
         .filter(|l| {
@@ -399,8 +569,11 @@ fn extract_pdf_headings(text: &str) -> Vec<String> {
                     || l.starts_with("1.")
                     || l.starts_with("2.")
                     || l.starts_with("3.")
+                    || l.starts_with("4.")
                     || l.starts_with("Introduction")
+                    || l.starts_with("Introdução")
                     || l.starts_with("Conclusion")
+                    || l.starts_with("Conclusão")
                     || l.starts_with("Abstract"))
         })
         .take(6)
@@ -464,5 +637,10 @@ mod tests {
         let (text2, warnings2) = extract_pdf_text_bounded(corrupt, "Abstract fallback");
         assert!(text2.contains("Abstract fallback"));
         assert!(!warnings2.is_empty());
+
+        let normalized = normalize_pdf_lines("1. Introduction\r\n   This   paper   studies   vectors.\n2. Indexing Methods\nMore text here.");
+        let headings = extract_pdf_headings(&normalized);
+        assert!(headings.iter().any(|h| h.contains("Introduction")));
+        assert!(headings.iter().any(|h| h.contains("Indexing Methods")));
     }
 }

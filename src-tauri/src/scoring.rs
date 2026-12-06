@@ -6,7 +6,10 @@ use crate::models::{
     DifficultyLevel, DiscardedMaterial, InspectedContent, LanguageFilter, MaterialCard,
     MaterialFormat, RawCandidate, ScoreBreakdown,
 };
-use crate::text::{detect_language, extract_concepts, find_evidence_excerpts, fold_accents};
+use crate::text::{
+    contains_concept_word, detect_language, extract_concepts, find_evidence_excerpts_grouped,
+    fold_accents,
+};
 
 pub enum ScoreOutcome {
     Approved(MaterialCard),
@@ -15,7 +18,11 @@ pub enum ScoreOutcome {
 
 const DISCARD_THRESHOLD: u8 = 42;
 
-fn trusted_domain_bonus(url_str: &str) -> (u8, Option<&'static str>) {
+fn host_matches(host: &str, domain: &str) -> bool {
+    host == domain || host.ends_with(&format!(".{}", domain))
+}
+
+pub(crate) fn trusted_domain_bonus(url_str: &str) -> (u8, Option<&'static str>) {
     let host = Url::parse(url_str)
         .ok()
         .and_then(|u| u.host_str().map(|h| h.to_lowercase()))
@@ -28,7 +35,6 @@ fn trusted_domain_bonus(url_str: &str) -> (u8, Option<&'static str>) {
         ("developer.mozilla.org", "Documentação oficial (MDN)"),
         ("docs.python.org", "Documentação oficial"),
         ("doc.rust-lang.org", "Documentação oficial Rust"),
-        ("www.postgresql.org", "Documentação oficial PostgreSQL"),
         ("postgresql.org", "Documentação oficial PostgreSQL"),
         ("wikipedia.org", "Referência enciclopédica (Wikipedia)"),
         ("freecodecamp.org", "Plataforma educacional aberta"),
@@ -36,19 +42,21 @@ fn trusted_domain_bonus(url_str: &str) -> (u8, Option<&'static str>) {
         ("openlibrary.org", "Acervo aberto (Open Library)"),
     ];
     for (dom, label) in high_trust {
-        if host == dom || host.ends_with(&format!(".{}", dom)) {
+        if host_matches(&host, dom) {
             return (34, Some(label));
         }
     }
     if host.ends_with(".edu") || host.ends_with(".edu.br") || host.starts_with("docs.") {
         return (32, Some("Domínio acadêmico ou documentação oficial"));
     }
-    if host.contains("github.com")
-        || host.contains("dev.to")
-        || host.contains("youtube.com")
-        || host.contains("youtu.be")
-        || host.contains("ycombinator.com")
-    {
+    let community_domains = [
+        "github.com",
+        "dev.to",
+        "youtube.com",
+        "youtu.be",
+        "ycombinator.com",
+    ];
+    if community_domains.iter().any(|d| host_matches(&host, d)) {
         return (20, None);
     }
     (10, None)
@@ -274,6 +282,33 @@ fn format_estimated_label(candidate: &RawCandidate, content: &InspectedContent) 
     }
 }
 
+fn compute_coverage_score(
+    title: &str,
+    body_text: &str,
+    groups: &[Vec<String>],
+) -> u8 {
+    if groups.is_empty() {
+        return 65;
+    }
+    let body_norm = fold_accents(body_text);
+    let title_norm = fold_accents(title);
+
+    let body_matches = groups
+        .iter()
+        .filter(|g| g.iter().any(|v| contains_concept_word(&body_norm, v)))
+        .count();
+    let title_hits = groups
+        .iter()
+        .filter(|g| g.iter().any(|v| contains_concept_word(&title_norm, v)))
+        .count();
+
+    let ratio = body_matches as f32 / groups.len() as f32;
+    let title_ratio = title_hits as f32 / groups.len() as f32;
+    ((ratio * 85.0) + (title_ratio * 15.0))
+        .round()
+        .clamp(0.0, 100.0) as u8
+}
+
 pub fn score_candidate(
     candidate: &RawCandidate,
     content: &InspectedContent,
@@ -281,20 +316,20 @@ pub fn score_candidate(
     language: LanguageFilter,
     level: DifficultyLevel,
 ) -> ScoreOutcome {
-    let combined_for_match = format!("{}\n{}", candidate.title, content.body_text);
-    let (matched, missing, excerpts) = find_evidence_excerpts(&combined_for_match, concepts, 4);
+    let groups: Vec<Vec<String>> = concepts.iter().map(|c| vec![c.clone()]).collect();
+    score_candidate_grouped(candidate, content, &groups, language, level)
+}
 
-    let body_norm = fold_accents(&content.body_text);
-    let body_matches = concepts.iter().filter(|c| body_norm.contains(c.as_str())).count();
-    let coverage_score: u8 = if concepts.is_empty() {
-        65
-    } else {
-        let ratio = body_matches as f32 / concepts.len() as f32;
-        let title_norm = fold_accents(&candidate.title);
-        let title_hits = concepts.iter().filter(|c| title_norm.contains(c.as_str())).count();
-        let raw = (ratio * 85.0) + ((title_hits as f32 / concepts.len() as f32) * 15.0);
-        raw.round().clamp(0.0, 100.0) as u8
-    };
+pub fn score_candidate_grouped(
+    candidate: &RawCandidate,
+    content: &InspectedContent,
+    groups: &[Vec<String>],
+    language: LanguageFilter,
+    level: DifficultyLevel,
+) -> ScoreOutcome {
+    let combined_for_match = format!("{}\n{}", candidate.title, content.body_text);
+    let (matched, missing, excerpts) = find_evidence_excerpts_grouped(&combined_for_match, groups, 4);
+    let coverage_score = compute_coverage_score(&candidate.title, &content.body_text, groups);
 
     let (density_score, mut why_passed, mut warnings) = score_density(candidate, content);
     let (trust_score, trust_pos, trust_warn) = score_trust(candidate);
@@ -305,7 +340,7 @@ pub fn score_candidate(
     warnings.extend(trust_warn);
     warnings.extend(fit_warn);
 
-    if !missing.is_empty() && !concepts.is_empty() {
+    if !missing.is_empty() && !groups.is_empty() {
         let missing_preview: Vec<String> = missing.iter().take(4).cloned().collect();
         warnings.push(format!("Não menciona diretamente: {}", missing_preview.join(", ")));
     }
@@ -338,7 +373,7 @@ pub fn score_candidate(
     }
 
     if total < DISCARD_THRESHOLD {
-        let reason = if coverage_score < 25 && !concepts.is_empty() {
+        let reason = if coverage_score < 25 && !groups.is_empty() {
             "Não aborda os conceitos pedidos no corpo do material".to_string()
         } else if density_score < 35 {
             "Conteúdo muito raso ou com sinais de clickbait".to_string()
@@ -409,19 +444,33 @@ pub fn score_direct_url(
 ) -> MaterialCard {
     if let Some(mh) = must_have.filter(|s| !s.trim().is_empty()) {
         let concepts = extract_concepts(mh, None);
-        match score_candidate(candidate, content, &concepts, language, level) {
+        let groups: Vec<Vec<String>> = concepts.iter().map(|c| vec![c.clone()]).collect();
+        match score_candidate_grouped(candidate, content, &groups, language, level) {
             ScoreOutcome::Approved(card) => return card,
             ScoreOutcome::Discarded(d) => {
-                // In direct URL inspection, always return the card so the user sees the full X-Ray.
-                let (density_score, mut why_passed, mut warnings) = score_density(candidate, content);
+                let coverage_score =
+                    compute_coverage_score(&candidate.title, &content.body_text, &groups);
+                let (density_score, mut why_passed, mut warnings) =
+                    score_density(candidate, content);
                 let (trust_score, trust_pos, trust_warn) = score_trust(candidate);
-                let (fit_score, _, fit_warn) = score_study_fit(candidate, content, language, level);
+                let (fit_score, _, fit_warn) =
+                    score_study_fit(candidate, content, language, level);
                 why_passed.extend(trust_pos);
                 warnings.push(format!("Abaixo do crivo: {}", d.reason));
                 warnings.extend(content.extraction_warnings.clone());
                 warnings.extend(trust_warn);
                 warnings.extend(fit_warn);
-                let (_, _, excerpts) = find_evidence_excerpts(&content.body_text, &concepts, 4);
+
+                let (matched, _, excerpts) =
+                    find_evidence_excerpts_grouped(&content.body_text, &groups, 4);
+                let mut delivers = Vec::new();
+                if !matched.is_empty() {
+                    delivers.push(format!("Cobre no conteúdo real: {}", matched.join(", ")));
+                }
+                for h in content.headings.iter().take(4) {
+                    delivers.push(format!("Seção: {}", h));
+                }
+
                 return MaterialCard {
                     id: Uuid::new_v4().to_string(),
                     url: candidate.url.clone(),
@@ -439,18 +488,13 @@ pub fn score_direct_url(
                     is_free: candidate.is_free,
                     score: d.score,
                     breakdown: ScoreBreakdown {
-                        coverage: Some(0),
+                        coverage: Some(coverage_score),
                         density: density_score,
                         trust: trust_score,
                         study_fit: fit_score,
                         queryless_mode: false,
                     },
-                    delivers: content
-                        .headings
-                        .iter()
-                        .take(4)
-                        .map(|h| format!("Seção: {}", h))
-                        .collect(),
+                    delivers,
                     warnings,
                     why_passed,
                     excerpts,
@@ -648,5 +692,75 @@ mod tests {
             .delivers
             .iter()
             .any(|d| d.contains("Index Types")));
+    }
+
+    #[test]
+    fn test_bilingual_groups_do_not_penalize_english_article_and_host_trust_is_exact() {
+        let candidate = make_candidate(
+            "Vector Databases in Production",
+            "https://docs.python.org/vector-db",
+        );
+        let content = InspectedContent {
+            body_text: "A vector database indexes dense embeddings for semantic retrieval with HNSW. ".repeat(14),
+            headings: vec!["Vector Database Basics".into(), "HNSW".into(), "Benchmarks".into()],
+            code_blocks: 3,
+            has_transcript: false,
+            detected_language: "EN".into(),
+            estimated_minutes: Some(12),
+            extraction_warnings: vec![],
+        };
+        let groups = vec![
+            vec!["banco".to_string(), "database".to_string()],
+            vec!["vetorial".to_string(), "vector".to_string()],
+        ];
+
+        match score_candidate_grouped(
+            &candidate,
+            &content,
+            &groups,
+            LanguageFilter::Both,
+            DifficultyLevel::Any,
+        ) {
+            ScoreOutcome::Approved(card) => {
+                assert_eq!(card.breakdown.coverage, Some(100));
+                assert!(
+                    !card.warnings.iter().any(|w| w.contains("Não menciona")),
+                    "unexpected missing warning: {:?}",
+                    card.warnings
+                );
+            }
+            ScoreOutcome::Discarded(d) => panic!("should approve: {}", d.reason),
+        }
+
+        assert_eq!(trusted_domain_bonus("https://evil-github.com/repo").0, 10);
+    }
+
+    #[test]
+    fn test_direct_url_with_must_have_preserves_coverage_when_low_score() {
+        let candidate = make_candidate(
+            "INSANE!!! SHORT NOTE!!!",
+            "https://unknown.example/note",
+        );
+        let content = InspectedContent {
+            body_text: "Quick note mentioning vector embeddings only.".into(),
+            headings: vec![],
+            code_blocks: 0,
+            has_transcript: false,
+            detected_language: "EN".into(),
+            estimated_minutes: Some(1),
+            extraction_warnings: vec![],
+        };
+        let card = score_direct_url(
+            &candidate,
+            &content,
+            Some("vector"),
+            LanguageFilter::Both,
+            DifficultyLevel::Any,
+        );
+        assert!(
+            card.breakdown.coverage.unwrap_or(0) > 0,
+            "expected non-zero real coverage, got {:?}",
+            card.breakdown.coverage
+        );
     }
 }

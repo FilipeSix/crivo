@@ -8,8 +8,10 @@ use crate::models::{
     AiPromptBundle, CollectionSummary, DifficultyLevel, LanguageFilter, MaterialCard,
     SearchRequest, SearchResponse, ShelfItem, ShelfStatus, TelemetryEvent, TelemetryStatus,
 };
-use crate::scoring::{score_candidate, score_direct_url, ScoreOutcome};
-use crate::sources::{default_adapters, inspect_single_url, now_ms, run_search_pipeline};
+use crate::scoring::{score_candidate_grouped, score_direct_url, ScoreOutcome};
+use crate::sources::{
+    default_adapters, inspect_single_url, now_ms, run_search_pipeline, SearchQuerySet,
+};
 use crate::text::{expand_bilingual_query, extract_concepts};
 
 pub struct AppState {
@@ -19,6 +21,19 @@ pub struct AppState {
 
 fn emit_telemetry(app: &AppHandle, event: TelemetryEvent) {
     let _ = app.emit("crivo://telemetry", event);
+}
+
+fn append_level_suffix(query: &str, level: DifficultyLevel, is_pt: bool) -> String {
+    let suffix = match (level, is_pt) {
+        (DifficultyLevel::Beginner, true) => " tutorial iniciante",
+        (DifficultyLevel::Intermediate, true) => " guia pratico",
+        (DifficultyLevel::Advanced, true) => " aprofundado arquitetura",
+        (DifficultyLevel::Beginner, false) => " beginner tutorial",
+        (DifficultyLevel::Intermediate, false) => " practical guide",
+        (DifficultyLevel::Advanced, false) => " deep dive internals",
+        (DifficultyLevel::Any, _) => "",
+    };
+    format!("{}{}", query.trim(), suffix)
 }
 
 #[tauri::command]
@@ -35,15 +50,7 @@ pub async fn search_materials(
 
     let mut warnings = Vec::new();
 
-    // Level modifier helper for queries
-    let level_suffix = match request.level {
-        DifficultyLevel::Beginner => " beginner tutorial",
-        DifficultyLevel::Intermediate => " practical guide",
-        DifficultyLevel::Advanced => " deep dive internals",
-        DifficultyLevel::Any => "",
-    };
-
-    let (search_queries, concepts) = if request.language == LanguageFilter::Both {
+    let (query_set, concept_groups) = if request.language == LanguageFilter::Both {
         emit_telemetry(
             &app,
             TelemetryEvent {
@@ -80,23 +87,65 @@ pub async fn search_materials(
                 },
             );
         }
-        let queries = expanded
-            .search_queries
-            .into_iter()
-            .map(|q| format!("{}{}", q, level_suffix))
-            .collect::<Vec<_>>();
-        (queries, expanded.concepts_pt_en)
+
+        let pt_q = expanded
+            .pt_query
+            .as_deref()
+            .map(|q| append_level_suffix(q, request.level, true));
+        let en_q = expanded
+            .en_query
+            .as_deref()
+            .map(|q| append_level_suffix(q, request.level, false));
+
+        let mut all = Vec::new();
+        if let Some(ref p) = pt_q {
+            all.push(p.clone());
+        }
+        if let Some(ref e) = en_q {
+            if !all.iter().any(|x| x.eq_ignore_ascii_case(e)) {
+                all.push(e.clone());
+            }
+        }
+        if all.is_empty() {
+            all.push(append_level_suffix(trimmed, request.level, false));
+        }
+
+        (
+            SearchQuerySet {
+                pt: pt_q,
+                en: en_q,
+                all,
+            },
+            expanded.concept_groups,
+        )
     } else {
-        let q = format!("{}{}", trimmed, level_suffix);
-        let c = extract_concepts(trimmed, request.must_have.as_deref());
-        (vec![q], c)
+        let is_pt = request.language == LanguageFilter::Pt;
+        let q = append_level_suffix(trimmed, request.level, is_pt);
+        let groups: Vec<Vec<String>> = extract_concepts(trimmed, request.must_have.as_deref())
+            .into_iter()
+            .map(|c| vec![c])
+            .collect();
+        let qs = if is_pt {
+            SearchQuerySet {
+                pt: Some(q.clone()),
+                en: None,
+                all: vec![q],
+            }
+        } else {
+            SearchQuerySet {
+                pt: None,
+                en: Some(q.clone()),
+                all: vec![q],
+            }
+        };
+        (qs, groups)
     };
 
     let adapters = default_adapters(state.client.clone());
     let app_clone = app.clone();
     let inspected_pairs = run_search_pipeline(
         &adapters,
-        &search_queries,
+        &query_set,
         &request.formats,
         move |ev| emit_telemetry(&app_clone, ev),
     )
@@ -117,7 +166,13 @@ pub async fn search_materials(
     let mut discarded = Vec::new();
 
     for (cand, content) in inspected_pairs {
-        match score_candidate(&cand, &content, &concepts, request.language, request.level) {
+        match score_candidate_grouped(
+            &cand,
+            &content,
+            &concept_groups,
+            request.language,
+            request.level,
+        ) {
             ScoreOutcome::Approved(card) => approved.push(card),
             ScoreOutcome::Discarded(d) => discarded.push(d),
         }
@@ -143,24 +198,14 @@ pub async fn search_materials(
         },
     );
 
-    let response = SearchResponse {
+    Ok(SearchResponse {
         query: trimmed.to_string(),
-        expanded_queries: search_queries,
+        expanded_queries: query_set.all,
         approved,
         discarded,
         warnings,
         elapsed_ms,
-    };
-
-    let cache_key = format!(
-        "{}:{:?}:{:?}",
-        trimmed.to_lowercase(),
-        request.language,
-        request.level
-    );
-    let _ = state.db.cache_search(&cache_key, &response);
-
-    Ok(response)
+    })
 }
 
 #[tauri::command]

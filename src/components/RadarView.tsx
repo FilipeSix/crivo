@@ -37,6 +37,16 @@ const SAMPLE_TOPICS = [
   "redes neurais transformers explicação",
 ];
 
+function canonicalizeUrl(raw: string): string {
+  try {
+    const u = new URL(raw);
+    u.hash = "";
+    return u.toString().replace(/\/+$/, "").toLowerCase();
+  } catch {
+    return raw.trim().toLowerCase();
+  }
+}
+
 export function RadarView({
   loading,
   events,
@@ -168,7 +178,10 @@ export function RadarView({
                   key={card.id}
                   card={card}
                   index={index}
-                  isSaved={savedUrls.has(card.url)}
+                  isSaved={
+                    savedUrls.has(card.url) ||
+                    savedUrls.has(canonicalizeUrl(card.url))
+                  }
                   isSelectedForCompare={selectedCompare.some((c) => c.id === card.id)}
                   compareDisabled={selectedCompare.length >= 3}
                   onToggleCompare={handleToggleCompare}

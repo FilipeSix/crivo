@@ -6,7 +6,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use thiserror::Error;
 use uuid::Uuid;
 
-use crate::models::{CollectionSummary, MaterialCard, SearchResponse, ShelfItem, ShelfStatus};
+use crate::models::{CollectionSummary, MaterialCard, ShelfItem, ShelfStatus};
+use crate::sources::canonical_url;
 
 #[derive(Debug, Error)]
 pub enum DbError {
@@ -53,6 +54,7 @@ impl Database {
             CREATE TABLE IF NOT EXISTS shelf_items (
                 id TEXT PRIMARY KEY,
                 url TEXT NOT NULL UNIQUE,
+                canonical_url TEXT,
                 title TEXT NOT NULL,
                 format TEXT NOT NULL,
                 language TEXT NOT NULL,
@@ -65,17 +67,24 @@ impl Database {
                 updated_at TEXT NOT NULL
             );
 
-            CREATE TABLE IF NOT EXISTS search_cache (
-                cache_key TEXT PRIMARY KEY,
-                response_json TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            );
-
             CREATE INDEX IF NOT EXISTS idx_shelf_collection ON shelf_items(collection);
             CREATE INDEX IF NOT EXISTS idx_shelf_status ON shelf_items(status);
+            CREATE INDEX IF NOT EXISTS idx_shelf_canonical_url ON shelf_items(canonical_url);
             ",
         )?;
         Ok(())
+    }
+
+    fn find_existing_id(conn: &Connection, url: &str) -> Result<Option<String>, DbError> {
+        let canon = canonical_url(url);
+        let id: Option<String> = conn
+            .query_row(
+                "SELECT id FROM shelf_items WHERE canonical_url = ?1 OR url = ?2 LIMIT 1",
+                params![canon, url],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(id)
     }
 
     pub fn save_material(
@@ -90,27 +99,23 @@ impl Database {
         };
         let now = Utc::now().to_rfc3339();
         let card_json = serde_json::to_string(card)?;
+        let canon = canonical_url(&card.url);
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
 
-        let existing_id: Option<String> = conn
-            .query_row(
-                "SELECT id FROM shelf_items WHERE url = ?1",
-                params![card.url],
-                |row| row.get(0),
-            )
-            .optional()?;
+        let existing_id = Self::find_existing_id(&conn, &card.url)?;
 
         let id = if let Some(id) = existing_id {
             conn.execute(
                 "UPDATE shelf_items
-                 SET title = ?1, format = ?2, language = ?3, collection = ?4, card_json = ?5, updated_at = ?6
-                 WHERE id = ?7",
+                 SET title = ?1, format = ?2, language = ?3, collection = ?4, card_json = ?5, canonical_url = ?6, updated_at = ?7
+                 WHERE id = ?8",
                 params![
                     card.title,
                     card.format.as_str(),
                     card.language,
                     col,
                     card_json,
+                    canon,
                     now,
                     id
                 ],
@@ -119,11 +124,12 @@ impl Database {
         } else {
             let new_id = Uuid::new_v4().to_string();
             conn.execute(
-                "INSERT INTO shelf_items (id, url, title, format, language, collection, status, notes, ai_verdict, card_json, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '', NULL, ?8, ?9, ?9)",
+                "INSERT INTO shelf_items (id, url, canonical_url, title, format, language, collection, status, notes, ai_verdict, card_json, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '', NULL, ?9, ?10, ?10)",
                 params![
                     new_id,
                     card.url,
+                    canon,
                     card.title,
                     card.format.as_str(),
                     card.language,
@@ -223,29 +229,25 @@ impl Database {
         let mut results = Vec::with_capacity(cards.len());
 
         for card in cards {
-            let existing_id: Option<String> = conn
-                .query_row(
-                    "SELECT id FROM shelf_items WHERE url = ?1",
-                    params![card.url],
-                    |row| row.get(0),
-                )
-                .optional()?;
+            let existing_id = Self::find_existing_id(&conn, &card.url)?;
+            let canon = canonical_url(&card.url);
 
             let id = if let Some(id) = existing_id {
                 conn.execute(
-                    "UPDATE shelf_items SET ai_verdict = ?1, updated_at = ?2 WHERE id = ?3",
-                    params![verdict, now, id],
+                    "UPDATE shelf_items SET ai_verdict = ?1, canonical_url = ?2, updated_at = ?3 WHERE id = ?4",
+                    params![verdict, canon, now, id],
                 )?;
                 id
             } else {
                 let new_id = Uuid::new_v4().to_string();
                 let card_json = serde_json::to_string(card)?;
                 conn.execute(
-                    "INSERT INTO shelf_items (id, url, title, format, language, collection, status, notes, ai_verdict, card_json, created_at, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, 'Gerais', ?6, '', ?7, ?8, ?9, ?9)",
+                    "INSERT INTO shelf_items (id, url, canonical_url, title, format, language, collection, status, notes, ai_verdict, card_json, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'Gerais', ?7, '', ?8, ?9, ?10, ?10)",
                     params![
                         new_id,
                         card.url,
+                        canon,
                         card.title,
                         card.format.as_str(),
                         card.language,
@@ -297,32 +299,6 @@ impl Database {
             list.push(row?);
         }
         Ok(list)
-    }
-
-    pub fn cache_search(&self, key: &str, response: &SearchResponse) -> Result<(), DbError> {
-        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
-        let json = serde_json::to_string(response)?;
-        let now = Utc::now().to_rfc3339();
-        conn.execute(
-            "INSERT OR REPLACE INTO search_cache (cache_key, response_json, created_at) VALUES (?1, ?2, ?3)",
-            params![key, json, now],
-        )?;
-        Ok(())
-    }
-
-    pub fn get_cached_search(&self, key: &str) -> Result<Option<SearchResponse>, DbError> {
-        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
-        let raw: Option<String> = conn
-            .query_row(
-                "SELECT response_json FROM search_cache WHERE cache_key = ?1",
-                params![key],
-                |row| row.get(0),
-            )
-            .optional()?;
-        match raw {
-            Some(json) => Ok(Some(serde_json::from_str(&json)?)),
-            None => Ok(None),
-        }
     }
 
     fn get_by_id_locked(conn: &Connection, id: &str) -> Result<ShelfItem, DbError> {
@@ -448,5 +424,20 @@ mod tests {
             item_b.ai_verdict.as_deref(),
             Some("Veredito comparativo: comece pelo A")
         );
+    }
+
+    #[test]
+    fn test_canonical_url_deduplicates_trailing_slash_and_fragment() {
+        let db = Database::open_in_memory().unwrap();
+        let c1 = sample_card("c1", "https://example.com/guide/", "Guia");
+        let c2 = sample_card("c2", "https://example.com/guide#section-2", "Guia");
+
+        db.save_material(&c1, "Rust").unwrap();
+        db.attach_ai_verdict(&[c2], "Veredito ótimo").unwrap();
+
+        let all = db.list_shelf(None, None, None).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].collection, "Rust");
+        assert_eq!(all[0].ai_verdict.as_deref(), Some("Veredito ótimo"));
     }
 }

@@ -1,12 +1,23 @@
+use std::time::Duration;
+
 use async_trait::async_trait;
 use scraper::{Html, Selector};
 use serde_json::Value;
 
 use crate::models::{InspectedContent, MaterialFormat, RawCandidate};
-use crate::sources::{SourceAdapter, SourceError};
+use crate::sources::academic::{
+    download_bytes_bounded, extract_pdf_headings, extract_pdf_text_bounded, MAX_PDF_BYTES,
+};
+use crate::sources::{
+    is_safe_http_url, AdapterSearchOutput, SearchQuerySet, SourceAdapter, SourceError,
+};
 use crate::text::detect_language;
 
 const USER_AGENT: &str = "CrivoStudyRadar/0.1 (+https://local.crivo.app)";
+
+pub fn build_github_query(query: &str) -> String {
+    format!("({}) (awesome OR course OR tutorial OR guide)", query.trim())
+}
 
 pub struct WebGuidesAdapter {
     client: reqwest::Client,
@@ -21,13 +32,73 @@ impl WebGuidesAdapter {
         &self,
         url: &str,
     ) -> Result<(RawCandidate, InspectedContent), SourceError> {
-        let html = self
+        let resp = self
             .client
             .get(url)
             .header("User-Agent", USER_AGENT)
             .send()
             .await
-            .map_err(|e| SourceError::Http(e.to_string()))?
+            .map_err(|e| SourceError::Http(e.to_string()))?;
+
+        if !resp.status().is_success() {
+            return Err(SourceError::Http(format!("HTTP {}", resp.status())));
+        }
+
+        let is_pdf_ct = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(|ct| ct.to_lowercase().contains("application/pdf"))
+            .unwrap_or(false);
+
+        if is_pdf_ct {
+            let bytes = download_bytes_bounded(resp, MAX_PDF_BYTES)
+                .await
+                .map_err(SourceError::Http)?;
+            let (body_text, warnings) = tokio::task::spawn_blocking(move || {
+                extract_pdf_text_bounded(&bytes, "")
+            })
+            .await
+            .map_err(|e| SourceError::Parse(e.to_string()))?;
+
+            let headings = extract_pdf_headings(&body_text);
+            let lang = detect_language(&body_text);
+            let mins = Some(((body_text.split_whitespace().count() / 180) as u32).max(5));
+
+            let candidate = RawCandidate {
+                url: url.to_string(),
+                title: url
+                    .split('/')
+                    .next_back()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Documento PDF")
+                    .to_string(),
+                source_id: "web".into(),
+                source_label: "PDF Público".into(),
+                format: MaterialFormat::Pdf,
+                author_or_channel: None,
+                published_year: None,
+                language_hint: Some(lang.clone()),
+                snippet: body_text.chars().take(200).collect(),
+                duration_minutes: mins,
+                pages_estimate: None,
+                engagement_signal: None,
+                is_free: true,
+                extra_url: Some(url.to_string()),
+            };
+            let inspected = InspectedContent {
+                body_text,
+                headings,
+                code_blocks: 0,
+                has_transcript: false,
+                detected_language: lang,
+                estimated_minutes: mins,
+                extraction_warnings: warnings,
+            };
+            return Ok((candidate, inspected));
+        }
+
+        let html = resp
             .text()
             .await
             .map_err(|e| SourceError::Http(e.to_string()))?;
@@ -62,25 +133,42 @@ impl WebGuidesAdapter {
         Ok((candidate, inspected))
     }
 
-    async fn search_hn_algolia(&self, query: &str, limit: usize) -> Vec<RawCandidate> {
+    async fn search_hn_algolia(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<RawCandidate>, SourceError> {
         let url = format!(
             "https://hn.algolia.com/api/v1/search?query={}&tags=story&hitsPerPage={}",
             urlencoding::encode(query),
             limit
         );
-        let Ok(resp) = self.client.get(&url).header("User-Agent", USER_AGENT).send().await else {
-            return vec![];
-        };
-        let Ok(val) = resp.json::<Value>().await else {
-            return vec![];
-        };
+        let resp = tokio::time::timeout(
+            Duration::from_millis(6500),
+            self.client.get(&url).header("User-Agent", USER_AGENT).send(),
+        )
+        .await
+        .map_err(|_| SourceError::Timeout)?
+        .map_err(|e| SourceError::Http(e.to_string()))?;
+
+        if !resp.status().is_success() {
+            return Err(SourceError::Http(format!("HN HTTP {}", resp.status())));
+        }
+        let val = resp
+            .json::<Value>()
+            .await
+            .map_err(|e| SourceError::Parse(e.to_string()))?;
         let Some(hits) = val.get("hits").and_then(Value::as_array) else {
-            return vec![];
+            return Ok(vec![]);
         };
 
-        hits.iter()
+        Ok(hits
+            .iter()
             .filter_map(|h| {
                 let item_url = h.get("url").and_then(Value::as_str)?.to_string();
+                if !is_safe_http_url(&item_url) {
+                    return None;
+                }
                 let title = h.get("title").and_then(Value::as_str)?.to_string();
                 let points = h.get("points").and_then(Value::as_u64);
                 let year = h
@@ -106,10 +194,14 @@ impl WebGuidesAdapter {
                     extra_url: None,
                 })
             })
-            .collect()
+            .collect())
     }
 
-    async fn search_devto(&self, query: &str, limit: usize) -> Vec<RawCandidate> {
+    async fn search_devto(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<RawCandidate>, SourceError> {
         let tag = query
             .split_whitespace()
             .next()
@@ -123,15 +215,29 @@ impl WebGuidesAdapter {
             limit,
             urlencoding::encode(&tag)
         );
-        let Ok(resp) = self.client.get(&url).header("User-Agent", USER_AGENT).send().await else {
-            return vec![];
-        };
-        let Ok(arr) = resp.json::<Vec<Value>>().await else {
-            return vec![];
-        };
-        arr.into_iter()
+        let resp = tokio::time::timeout(
+            Duration::from_millis(6500),
+            self.client.get(&url).header("User-Agent", USER_AGENT).send(),
+        )
+        .await
+        .map_err(|_| SourceError::Timeout)?
+        .map_err(|e| SourceError::Http(e.to_string()))?;
+
+        if !resp.status().is_success() {
+            return Err(SourceError::Http(format!("dev.to HTTP {}", resp.status())));
+        }
+        let arr = resp
+            .json::<Vec<Value>>()
+            .await
+            .map_err(|e| SourceError::Parse(e.to_string()))?;
+
+        Ok(arr
+            .into_iter()
             .filter_map(|a| {
                 let item_url = a.get("url").and_then(Value::as_str)?.to_string();
+                if !is_safe_http_url(&item_url) {
+                    return None;
+                }
                 let title = a.get("title").and_then(Value::as_str)?.to_string();
                 let desc = a
                     .get("description")
@@ -169,36 +275,49 @@ impl WebGuidesAdapter {
                     extra_url: None,
                 })
             })
-            .collect()
+            .collect())
     }
 
-    async fn search_github(&self, query: &str, limit: usize) -> Vec<RawCandidate> {
-        let q = format!("{} awesome OR course OR tutorial OR guide", query);
+    async fn search_github(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<RawCandidate>, SourceError> {
+        let q = build_github_query(query);
         let url = format!(
             "https://api.github.com/search/repositories?q={}&sort=stars&order=desc&per_page={}",
             urlencoding::encode(&q),
             limit
         );
-        let Ok(resp) = self
-            .client
-            .get(&url)
-            .header("User-Agent", USER_AGENT)
-            .header("Accept", "application/vnd.github+json")
-            .send()
+        let resp = tokio::time::timeout(
+            Duration::from_millis(6500),
+            self.client
+                .get(&url)
+                .header("User-Agent", USER_AGENT)
+                .header("Accept", "application/vnd.github+json")
+                .send(),
+        )
+        .await
+        .map_err(|_| SourceError::Timeout)?
+        .map_err(|e| SourceError::Http(e.to_string()))?;
+
+        if !resp.status().is_success() {
+            return Err(SourceError::Http(format!("GitHub HTTP {}", resp.status())));
+        }
+        let val = resp
+            .json::<Value>()
             .await
-        else {
-            return vec![];
-        };
-        let Ok(val) = resp.json::<Value>().await else {
-            return vec![];
-        };
+            .map_err(|e| SourceError::Parse(e.to_string()))?;
         let Some(items) = val.get("items").and_then(Value::as_array) else {
-            return vec![];
+            return Ok(vec![]);
         };
-        items
+        Ok(items
             .iter()
             .filter_map(|r| {
                 let item_url = r.get("html_url").and_then(Value::as_str)?.to_string();
+                if !is_safe_http_url(&item_url) {
+                    return None;
+                }
                 let full_name = r.get("full_name").and_then(Value::as_str)?.to_string();
                 let desc = r
                     .get("description")
@@ -223,7 +342,11 @@ impl WebGuidesAdapter {
                 };
                 Some(RawCandidate {
                     url: item_url,
-                    title: format!("{} — {}", full_name, desc.chars().take(72).collect::<String>()),
+                    title: format!(
+                        "{} — {}",
+                        full_name,
+                        desc.chars().take(72).collect::<String>()
+                    ),
                     source_id: "web".into(),
                     source_label: "GitHub".into(),
                     format,
@@ -241,26 +364,44 @@ impl WebGuidesAdapter {
                     extra_url: None,
                 })
             })
-            .collect()
+            .collect())
     }
 
-    async fn search_wikipedia(&self, query: &str, lang_code: &str, limit: usize) -> Vec<RawCandidate> {
+    async fn search_wikipedia(
+        &self,
+        query: &str,
+        lang_code: &str,
+        limit: usize,
+    ) -> Result<Vec<RawCandidate>, SourceError> {
         let url = format!(
             "https://{}.wikipedia.org/w/api.php?action=query&list=search&srsearch={}&srlimit={}&format=json",
             lang_code,
             urlencoding::encode(query),
             limit
         );
-        let Ok(resp) = self.client.get(&url).header("User-Agent", USER_AGENT).send().await else {
-            return vec![];
-        };
-        let Ok(val) = resp.json::<Value>().await else {
-            return vec![];
-        };
+        let resp = tokio::time::timeout(
+            Duration::from_millis(6500),
+            self.client.get(&url).header("User-Agent", USER_AGENT).send(),
+        )
+        .await
+        .map_err(|_| SourceError::Timeout)?
+        .map_err(|e| SourceError::Http(e.to_string()))?;
+
+        if !resp.status().is_success() {
+            return Err(SourceError::Http(format!(
+                "Wikipedia {} HTTP {}",
+                lang_code.to_uppercase(),
+                resp.status()
+            )));
+        }
+        let val = resp
+            .json::<Value>()
+            .await
+            .map_err(|e| SourceError::Parse(e.to_string()))?;
         let Some(items) = val.pointer("/query/search").and_then(Value::as_array) else {
-            return vec![];
+            return Ok(vec![]);
         };
-        items
+        Ok(items
             .iter()
             .filter_map(|w| {
                 let title = w.get("title").and_then(Value::as_str)?.to_string();
@@ -291,7 +432,7 @@ impl WebGuidesAdapter {
                     extra_url: None,
                 })
             })
-            .collect()
+            .collect())
     }
 }
 
@@ -307,31 +448,50 @@ impl SourceAdapter for WebGuidesAdapter {
 
     async fn search(
         &self,
-        queries: &[String],
+        queries: &SearchQuerySet,
         limit: usize,
-    ) -> Result<Vec<RawCandidate>, SourceError> {
-        let primary = queries.first().cloned().unwrap_or_default();
-        let secondary = queries.get(1).cloned().unwrap_or_else(|| primary.clone());
-        if primary.is_empty() {
-            return Ok(vec![]);
-        }
+    ) -> Result<AdapterSearchOutput, SourceError> {
+        let Some(en_q) = queries.prefer_en() else {
+            return Ok(AdapterSearchOutput::default());
+        };
+        let pt_q = queries.prefer_pt().unwrap_or(en_q);
 
-        let (hn, gh, wiki_pt, wiki_en, devto) = tokio::join!(
-            self.search_hn_algolia(&secondary, 3),
-            self.search_github(&secondary, 3),
-            self.search_wikipedia(&primary, "pt", 2),
-            self.search_wikipedia(&secondary, "en", 2),
-            self.search_devto(&secondary, 2),
+        let (hn_res, gh_res, wiki_pt_res, wiki_en_res, devto_res) = tokio::join!(
+            self.search_hn_algolia(en_q, 2),
+            self.search_github(en_q, 2),
+            self.search_wikipedia(pt_q, "pt", 2),
+            self.search_wikipedia(en_q, "en", 2),
+            self.search_devto(en_q, 2),
         );
 
-        let mut all = Vec::new();
-        all.extend(gh);
-        all.extend(hn);
-        all.extend(wiki_pt);
-        all.extend(wiki_en);
-        all.extend(devto);
-        all.truncate(limit.max(6));
-        Ok(all)
+        let mut output = AdapterSearchOutput::default();
+        let mut buckets: Vec<Vec<RawCandidate>> = Vec::new();
+
+        for (label, res) in [
+            ("GitHub", gh_res),
+            ("Hacker News", hn_res),
+            ("Wikipedia PT", wiki_pt_res),
+            ("Wikipedia EN", wiki_en_res),
+            ("dev.to", devto_res),
+        ] {
+            match res {
+                Ok(v) if !v.is_empty() => buckets.push(v),
+                Ok(_) => {}
+                Err(e) => output.warnings.push(format!("{} indisponível ({})", label, e)),
+            }
+        }
+
+        // Round-robin interleave so PT Wikipedia and dev.to are never starved by GitHub/HN
+        let max_len = buckets.iter().map(Vec::len).max().unwrap_or(0);
+        for i in 0..max_len {
+            for b in &buckets {
+                if let Some(item) = b.get(i) {
+                    output.candidates.push(item.clone());
+                }
+            }
+        }
+        output.candidates.truncate(limit.max(6));
+        Ok(output)
     }
 
     async fn inspect(&self, candidate: &RawCandidate) -> Result<InspectedContent, SourceError> {
@@ -374,7 +534,13 @@ pub fn extract_html_content(html: &str) -> InspectedContent {
     let heading_sel = Selector::parse("h1, h2, h3").unwrap();
     let headings: Vec<String> = root
         .select(&heading_sel)
-        .map(|h| h.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|h| {
+            h.text()
+                .collect::<String>()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
         .filter(|h| h.len() >= 3 && h.len() <= 100)
         .take(12)
         .collect();
@@ -385,7 +551,6 @@ pub fn extract_html_content(html: &str) -> InspectedContent {
     let para_sel = Selector::parse("p, li, h1, h2, h3, blockquote").unwrap();
     let mut chunks = Vec::new();
     for node in root.select(&para_sel) {
-        // Skip nodes inside nav/footer/header/aside/script/style
         let inside_noise = node.ancestors().any(|anc| {
             anc.value()
                 .as_element()
@@ -454,5 +619,11 @@ mod tests {
         assert!(!inspected.body_text.contains("var bad = 1"));
         assert!(inspected.headings.iter().any(|h| h.contains("Borrowing Rules")));
         assert_eq!(inspected.code_blocks, 1);
+
+        let gh_q = build_github_query("rust async");
+        assert_eq!(gh_q, "(rust async) (awesome OR course OR tutorial OR guide)");
+        assert!(is_safe_http_url("https://docs.rs/tokio"));
+        assert!(!is_safe_http_url("javascript:alert(1)"));
+        assert!(!is_safe_http_url("file:///etc/passwd"));
     }
 }

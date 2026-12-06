@@ -36,6 +36,28 @@ describe("SearchBar & TelemetryConsole", () => {
     expect(onSearch).not.toHaveBeenCalled();
   });
 
+  it("does not enter direct URL mode when URL is followed by search words", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+    const onInspectUrl = vi.fn();
+
+    render(
+      <SearchBar
+        loading={false}
+        onSearch={onSearch}
+        onInspectUrl={onInspectUrl}
+      />
+    );
+
+    const input = screen.getByPlaceholderText(/o que você quer aprender/i);
+    await user.type(input, "https://example.com rust tutorial");
+
+    expect(screen.queryByText(/MODO LINK DIRETO/i)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /filtrar/i }));
+    expect(onSearch).toHaveBeenCalledTimes(1);
+    expect(onInspectUrl).not.toHaveBeenCalled();
+  });
+
   it("renders live telemetry rows with SCAN, OK, WARN badges and ASCII bars", () => {
     const events: TelemetryEvent[] = [
       {

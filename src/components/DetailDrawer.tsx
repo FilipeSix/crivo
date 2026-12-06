@@ -58,35 +58,59 @@ export function DetailDrawer({
   const [promptFeedback, setPromptFeedback] = useState<string | null>(null);
   const [verdictSavedMsg, setVerdictSavedMsg] = useState<string | null>(null);
   const [notesSavedMsg, setNotesSavedMsg] = useState<string | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
 
+  // Reset transient feedback only when viewing a different URL or switching compare mode
   useEffect(() => {
-    setCollectionInput(shelfItem?.collection || "Gerais");
-    setNotes(shelfItem?.notes || "");
-    setVerdictText(shelfItem?.aiVerdict || "");
     setPromptFeedback(null);
     setVerdictSavedMsg(null);
     setNotesSavedMsg(null);
-  }, [card?.id, shelfItem?.id, isCompareMode]);
+    setAiError(null);
+    setCollectionInput(shelfItem?.collection || "Gerais");
+    setNotes(shelfItem?.notes || "");
+    setVerdictText(shelfItem?.aiVerdict || "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [card?.url, isCompareMode]);
+
+  useEffect(() => {
+    if (shelfItem) {
+      setCollectionInput(shelfItem.collection);
+      setNotes(shelfItem.notes);
+      if (shelfItem.aiVerdict !== null) {
+        setVerdictText(shelfItem.aiVerdict);
+      }
+    }
+  }, [shelfItem]);
 
   if (!card && !isCompareMode) return null;
 
   async function handleCopyPrompt() {
-    const bundle = await onCopyAiPrompt(goal, targetCards);
-    setPromptFeedback(
-      `Prompt copiado (${bundle.charCount} chars · ${bundle.itemCount} ${
-        bundle.itemCount === 1 ? "material" : "materiais"
-      }). Cole no Gemini, ChatGPT ou Claude gratuito!`
-    );
+    setAiError(null);
+    try {
+      const bundle = await onCopyAiPrompt(goal, targetCards);
+      setPromptFeedback(
+        `Prompt copiado (${bundle.charCount} chars · ${bundle.itemCount} ${
+          bundle.itemCount === 1 ? "material" : "materiais"
+        }). Cole no Gemini, ChatGPT ou Claude gratuito!`
+      );
+    } catch (err) {
+      setAiError(`Falha ao gerar/copiar prompt: ${String(err)}`);
+    }
   }
 
   async function handleSaveVerdict() {
     if (!verdictText.trim()) return;
-    await onSaveVerdict(targetCards, verdictText.trim());
-    setVerdictSavedMsg(
-      isCompareMode
-        ? "Veredito salvo e anexado a todos os materiais comparados na Estante!"
-        : "Veredito salvo na Estante!"
-    );
+    setAiError(null);
+    try {
+      await onSaveVerdict(targetCards, verdictText.trim());
+      setVerdictSavedMsg(
+        isCompareMode
+          ? "Veredito salvo e anexado a todos os materiais comparados na Estante!"
+          : "Veredito salvo na Estante!"
+      );
+    } catch (err) {
+      setAiError(`Falha ao salvar veredito: ${String(err)}`);
+    }
   }
 
   async function handleSaveNotes() {
@@ -368,6 +392,12 @@ export function DetailDrawer({
             {promptFeedback && (
               <div className="p-2.5 bg-[#34D399]/10 border border-[#34D399]/40 text-xs text-[#34D399]">
                 ✓ {promptFeedback}
+              </div>
+            )}
+
+            {aiError && (
+              <div className="p-2.5 bg-[#FB7185]/10 border border-[#FB7185]/40 text-xs text-[#FB7185]">
+                [ERRO] {aiError}
               </div>
             )}
 

@@ -10,8 +10,11 @@ use crate::models::MatchedExcerpt;
 pub struct BilingualQuery {
     pub original: String,
     pub translated: Option<String>,
+    pub pt_query: Option<String>,
+    pub en_query: Option<String>,
     pub search_queries: Vec<String>,
     pub concepts_pt_en: Vec<String>,
+    pub concept_groups: Vec<Vec<String>>,
     pub fallback_warning: Option<String>,
 }
 
@@ -41,7 +44,7 @@ fn stopwords() -> HashSet<&'static str> {
         // PT
         "a", "o", "os", "as", "um", "uma", "uns", "umas", "de", "do", "da", "dos", "das", "em",
         "no", "na", "nos", "nas", "por", "para", "pra", "com", "sem", "sob", "sobre", "entre",
-        "que", "como", "qual", "quais", "quando", "onde", "porque", "por", "mais", "menos",
+        "que", "como", "qual", "quais", "quando", "onde", "porque", "mais", "menos",
         "muito", "muita", "muitos", "muitas", "pouco", "todo", "toda", "todos", "todas", "isso",
         "isto", "aquilo", "esse", "essa", "este", "esta", "ser", "estar", "ter", "fazer",
         "aprender", "estudar", "entender", "quero", "queria", "preciso", "algum", "alguma",
@@ -58,6 +61,31 @@ fn stopwords() -> HashSet<&'static str> {
     .collect()
 }
 
+pub fn tokenize_words(normalized: &str) -> Vec<&str> {
+    normalized
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '+' && c != '#')
+        .filter(|t| !t.is_empty())
+        .collect()
+}
+
+pub fn contains_concept_word(norm_text: &str, concept: &str) -> bool {
+    let concept_tokens = tokenize_words(concept);
+    if concept_tokens.is_empty() {
+        return false;
+    }
+    let words = tokenize_words(norm_text);
+    if concept_tokens.len() == 1 {
+        let target = concept_tokens[0];
+        return words.iter().any(|w| {
+            *w == target
+                || (target.len() >= 5 && w.starts_with(target) && w.len() <= target.len() + 3)
+        });
+    }
+    words
+        .windows(concept_tokens.len())
+        .any(|win| win == concept_tokens.as_slice())
+}
+
 pub fn extract_concepts(query: &str, must_have: Option<&str>) -> Vec<String> {
     let stops = stopwords();
     let combined = match must_have {
@@ -68,8 +96,7 @@ pub fn extract_concepts(query: &str, must_have: Option<&str>) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
 
-    for token in normalized.split(|c: char| !c.is_ascii_alphanumeric() && c != '+' && c != '#') {
-        let t = token.trim();
+    for t in tokenize_words(&normalized) {
         if t.len() < 2 || stops.contains(t) {
             continue;
         }
@@ -82,26 +109,41 @@ pub fn extract_concepts(query: &str, must_have: Option<&str>) -> Vec<String> {
 
 pub fn detect_language(text: &str) -> String {
     let lower = fold_accents(text);
-    let pt_markers = [
-        " voce ", " para ", " como ", " tambem ", " nao ", " sao ", " esta ", " esse ", " essa ",
-        " dados ", " pratica ", " codigo ", " exemplo ", " aula ", " modulo ", " explicacao ",
-        " atraves ", " sobre ", " entre ", " quando ", " porque ", " muito ", " mais ",
+    let words: HashSet<&str> = tokenize_words(&lower).into_iter().collect();
+
+    let pt_words = [
+        "voce", "para", "como", "tambem", "nao", "sao", "esta", "esse", "essa", "dados",
+        "pratica", "codigo", "exemplo", "exemplos", "aula", "modulo", "explicacao", "atraves",
+        "sobre", "entre", "quando", "porque", "muito", "mais", "banco", "bancos", "vetorial",
+        "vetoriais", "redes", "rede", "neurais", "neural", "sistemas", "sistema", "distribuidos",
+        "distribuido", "compiladores", "compilador", "algoritmo", "algoritmos", "estruturas",
+        "estrutura", "aprendizado", "maquina", "inteligencia", "programacao", "concorrencia",
+        "memoria", "seguranca", "fundamentos", "iniciante", "avancado", "curso", "guia", "de",
+        "em", "da", "do", "dos", "das", "na", "no", "com", "sem", "aprender", "estudar",
     ];
-    let en_markers = [
-        " the ", " and ", " with ", " from ", " this ", " that ", " into ", " your ", " you ",
-        " learn ", " tutorial ", " example ", " code ", " guide ", " data ", " using ", " how ",
-        " what ", " where ", " when ", " because ", " between ",
+    let en_words = [
+        "the", "and", "with", "from", "this", "that", "into", "your", "you", "learn", "tutorial",
+        "example", "examples", "code", "guide", "data", "using", "how", "what", "where", "when",
+        "because", "between", "vector", "database", "databases", "distributed", "systems",
+        "system", "neural", "networks", "network", "machine", "learning", "programming",
+        "algorithms", "algorithm", "compiler", "compilers", "concurrency", "memory", "security",
+        "beginner", "advanced", "practical", "fundamentals", "deep", "dive", "course",
     ];
 
-    let padded = format!(" {} ", lower);
-    let pt_hits = pt_markers.iter().filter(|m| padded.contains(*m)).count();
-    let en_hits = en_markers.iter().filter(|m| padded.contains(*m)).count();
+    let mut pt_hits = pt_words.iter().filter(|w| words.contains(**w)).count();
+    let en_hits = en_words.iter().filter(|w| words.contains(**w)).count();
+
+    if text.chars().any(|c| "ãõçáéíóúâêôÃÕÇÁÉÍÓÚÂÊÔ".contains(c)) {
+        pt_hits += 2;
+    }
+    if words
+        .iter()
+        .any(|w| w.ends_with("cao") || w.ends_with("coes") || w.ends_with("mente"))
+    {
+        pt_hits += 1;
+    }
 
     if pt_hits > en_hits {
-        "PT".to_string()
-    } else if en_hits > pt_hits {
-        "EN".to_string()
-    } else if text.chars().any(|c| "ãõçáéíóúâêô".contains(c)) {
         "PT".to_string()
     } else {
         "EN".to_string()
@@ -110,8 +152,17 @@ pub fn detect_language(text: &str) -> String {
 
 fn glossary_pairs() -> &'static [(&'static str, &'static str)] {
     &[
+        ("aprendizado de maquina", "machine learning"),
+        ("inteligencia artificial", "artificial intelligence"),
+        ("sistemas distribuidos", "distributed systems"),
+        ("sistemas operacionais", "operating systems"),
+        ("sistema operacional", "operating system"),
+        ("padroes de projeto", "design patterns"),
         ("banco de dados", "database"),
         ("bancos de dados", "databases"),
+        ("algebra linear", "linear algebra"),
+        ("redes neurais", "neural networks"),
+        ("rede neural", "neural network"),
         ("banco", "database"),
         ("dados", "data"),
         ("vetorial", "vector"),
@@ -121,10 +172,6 @@ fn glossary_pairs() -> &'static [(&'static str, &'static str)] {
         ("algoritmos", "algorithms"),
         ("estrutura", "structure"),
         ("estruturas", "structures"),
-        ("aprendizado de maquina", "machine learning"),
-        ("inteligencia artificial", "artificial intelligence"),
-        ("redes neurais", "neural networks"),
-        ("rede neural", "neural network"),
         ("programacao", "programming"),
         ("linguagem", "language"),
         ("concorrencia", "concurrency"),
@@ -134,11 +181,7 @@ fn glossary_pairs() -> &'static [(&'static str, &'static str)] {
         ("criptografia", "cryptography"),
         ("compilador", "compiler"),
         ("compiladores", "compilers"),
-        ("sistema operacional", "operating system"),
-        ("sistemas operacionais", "operating systems"),
-        ("sistemas distribuidos", "distributed systems"),
         ("arquitetura", "architecture"),
-        ("padroes de projeto", "design patterns"),
         ("testes", "testing"),
         ("teste", "test"),
         ("desempenho", "performance"),
@@ -155,7 +198,6 @@ fn glossary_pairs() -> &'static [(&'static str, &'static str)] {
         ("estatistica", "statistics"),
         ("probabilidade", "probability"),
         ("calculo", "calculus"),
-        ("algebra linear", "linear algebra"),
         ("fisica", "physics"),
         ("quimica", "chemistry"),
         ("biologia", "biology"),
@@ -168,7 +210,6 @@ fn glossary_pairs() -> &'static [(&'static str, &'static str)] {
         ("direito", "law"),
         ("psicologia", "psychology"),
         ("neurociencia", "neuroscience"),
-        ("design", "design"),
         ("tipografia", "typography"),
         ("pratica", "practical"),
         ("exemplos", "examples"),
@@ -188,7 +229,7 @@ fn glossary_pairs() -> &'static [(&'static str, &'static str)] {
     ]
 }
 
-fn translate_via_glossary(query: &str, to_english: bool) -> (Option<String>, Vec<String>) {
+pub fn translate_via_glossary(query: &str, to_english: bool) -> (Option<String>, Vec<String>) {
     let norm = fold_accents(query);
     let mut translated_phrase = norm.clone();
     let mut extra_concepts = Vec::new();
@@ -196,12 +237,15 @@ fn translate_via_glossary(query: &str, to_english: bool) -> (Option<String>, Vec
 
     for &(pt, en) in glossary_pairs() {
         let (src, dst) = if to_english { (pt, en) } else { (en, pt) };
-        if norm.contains(src) {
-            matched_any = true;
-            translated_phrase = translated_phrase.replace(src, dst);
-            for w in dst.split_whitespace() {
-                if w.len() >= 2 && !extra_concepts.contains(&w.to_string()) {
-                    extra_concepts.push(w.to_string());
+        let pattern = format!(r"\b{}\b", regex::escape(src));
+        if let Ok(re) = Regex::new(&pattern) {
+            if re.is_match(&translated_phrase) {
+                matched_any = true;
+                translated_phrase = re.replace_all(&translated_phrase, dst).into_owned();
+                for w in dst.split_whitespace() {
+                    if w.len() >= 2 && !extra_concepts.contains(&w.to_string()) {
+                        extra_concepts.push(w.to_string());
+                    }
                 }
             }
         }
@@ -214,8 +258,30 @@ fn translate_via_glossary(query: &str, to_english: bool) -> (Option<String>, Vec
     }
 }
 
+fn glossary_equivalents_for(token: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for &(pt, en) in glossary_pairs() {
+        if pt == token {
+            for w in en.split_whitespace() {
+                if !out.contains(&w.to_string()) {
+                    out.push(w.to_string());
+                }
+            }
+        } else if en == token {
+            for w in pt.split_whitespace() {
+                if !out.contains(&w.to_string()) {
+                    out.push(w.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
 #[derive(Deserialize)]
 struct MyMemoryResponse {
+    #[serde(rename = "responseStatus")]
+    response_status: Option<serde_json::Value>,
     #[serde(rename = "responseData")]
     response_data: Option<MyMemoryData>,
 }
@@ -224,6 +290,32 @@ struct MyMemoryResponse {
 struct MyMemoryData {
     #[serde(rename = "translatedText")]
     translated_text: Option<String>,
+}
+
+pub fn parse_mymemory_translation(raw_json: &str, original: &str) -> Option<String> {
+    let parsed = serde_json::from_str::<MyMemoryResponse>(raw_json).ok()?;
+    let status_ok = match parsed.response_status {
+        Some(serde_json::Value::Number(n)) => n.as_u64() == Some(200),
+        Some(serde_json::Value::String(ref s)) => s.trim() == "200",
+        None => true,
+        _ => false,
+    };
+    if !status_ok {
+        return None;
+    }
+    let txt = parsed
+        .response_data
+        .and_then(|d| d.translated_text)
+        .map(|s| s.trim().to_string())?;
+    let upper = txt.to_ascii_uppercase();
+    if txt.is_empty()
+        || upper.contains("MYMEMORY WARNING")
+        || upper.contains("QUERY LENGTH LIMIT")
+        || txt.eq_ignore_ascii_case(original.trim())
+    {
+        return None;
+    }
+    Some(txt)
 }
 
 pub async fn expand_bilingual_query(
@@ -266,15 +358,14 @@ pub async fn expand_bilingual_query_with_endpoint(
 
     match remote_res {
         Ok(Ok(resp)) if resp.status().is_success() => {
-            if let Ok(parsed) = resp.json::<MyMemoryResponse>().await {
-                if let Some(txt) = parsed
-                    .response_data
-                    .and_then(|d| d.translated_text)
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case(query.trim()))
-                {
-                    translated = Some(txt);
-                }
+            if let Ok(raw) = resp.text().await {
+                translated = parse_mymemory_translation(&raw, query);
+            }
+            if translated.is_none() {
+                fallback_warning = Some(
+                    "Tradutor público limitado ou sem retorno — usando glossário bilíngue local + consulta original."
+                        .to_string(),
+                );
             }
         }
         _ => {
@@ -294,17 +385,42 @@ pub async fn expand_bilingual_query_with_endpoint(
         translated = glossary_phrase;
     }
 
-    let mut concepts_pt_en = base_concepts;
-    let mut seen: HashSet<String> = concepts_pt_en.iter().cloned().collect();
+    let (pt_query, en_query) = if is_pt {
+        (Some(query.trim().to_string()), translated.clone())
+    } else {
+        (translated.clone(), Some(query.trim().to_string()))
+    };
 
-    if let Some(ref tr) = translated {
-        for c in extract_concepts(tr, None) {
-            if seen.insert(c.clone()) {
-                concepts_pt_en.push(c);
+    let translated_concepts: Vec<String> = translated
+        .as_deref()
+        .map(|tr| extract_concepts(tr, None))
+        .unwrap_or_default();
+
+    // Build paired synonym groups so monolingual PT or EN articles are never penalized
+    // for not repeating the same concept in both languages.
+    let mut concept_groups: Vec<Vec<String>> = Vec::new();
+    for (idx, base) in base_concepts.iter().enumerate() {
+        let mut group = vec![base.clone()];
+        for eq in glossary_equivalents_for(base) {
+            if !group.contains(&eq) {
+                group.push(eq);
             }
         }
+        if let Some(tr_c) = translated_concepts.get(idx) {
+            if !group.contains(tr_c) {
+                group.push(tr_c.clone());
+            }
+        }
+        concept_groups.push(group);
     }
-    for c in glossary_concepts.into_iter().chain(must_glossary) {
+
+    let mut concepts_pt_en = base_concepts;
+    let mut seen: HashSet<String> = concepts_pt_en.iter().cloned().collect();
+    for c in translated_concepts
+        .into_iter()
+        .chain(glossary_concepts)
+        .chain(must_glossary)
+    {
         if seen.insert(c.clone()) {
             concepts_pt_en.push(c);
         }
@@ -320,8 +436,11 @@ pub async fn expand_bilingual_query_with_endpoint(
     BilingualQuery {
         original: query.trim().to_string(),
         translated,
+        pt_query,
+        en_query,
         search_queries,
         concepts_pt_en,
+        concept_groups,
         fallback_warning,
     }
 }
@@ -331,15 +450,32 @@ pub fn find_evidence_excerpts(
     concepts: &[String],
     max_excerpts: usize,
 ) -> (Vec<String>, Vec<String>, Vec<MatchedExcerpt>) {
+    let groups: Vec<Vec<String>> = concepts.iter().map(|c| vec![c.clone()]).collect();
+    find_evidence_excerpts_grouped(body, &groups, max_excerpts)
+}
+
+pub fn find_evidence_excerpts_grouped(
+    body: &str,
+    groups: &[Vec<String>],
+    max_excerpts: usize,
+) -> (Vec<String>, Vec<String>, Vec<MatchedExcerpt>) {
     let norm_body = fold_accents(body);
     let mut matched = Vec::new();
     let mut missing = Vec::new();
+    let mut matched_variants: Vec<(String, Vec<String>)> = Vec::new();
 
-    for c in concepts {
-        if norm_body.contains(c) {
-            matched.push(c.clone());
+    for group in groups {
+        let Some(primary) = group.first() else {
+            continue;
+        };
+        let hit_variant = group
+            .iter()
+            .find(|variant| contains_concept_word(&norm_body, variant));
+        if let Some(found) = hit_variant {
+            matched.push(found.clone());
+            matched_variants.push((found.clone(), group.clone()));
         } else {
-            missing.push(c.clone());
+            missing.push(primary.clone());
         }
     }
 
@@ -354,18 +490,19 @@ pub fn find_evidence_excerpts(
     let mut used_segments = HashSet::new();
     let mut concept_seen: HashMap<String, usize> = HashMap::new();
 
-    for concept in &matched {
+    for (label, variants) in &matched_variants {
         if excerpts.len() >= max_excerpts {
             break;
         }
-        if *concept_seen.get(concept).unwrap_or(&0) >= 1 {
+        if *concept_seen.get(label).unwrap_or(&0) >= 1 {
             continue;
         }
         for (idx, seg) in segments.iter().enumerate() {
             if used_segments.contains(&idx) {
                 continue;
             }
-            if fold_accents(seg).contains(concept) {
+            let seg_norm = fold_accents(seg);
+            if variants.iter().any(|v| contains_concept_word(&seg_norm, v)) {
                 let timestamp = ts_regex
                     .as_ref()
                     .and_then(|re| re.captures(seg))
@@ -374,12 +511,12 @@ pub fn find_evidence_excerpts(
 
                 let cleaned: String = seg.chars().take(220).collect();
                 excerpts.push(MatchedExcerpt {
-                    concept: concept.clone(),
+                    concept: label.clone(),
                     text: cleaned,
                     timestamp,
                 });
                 used_segments.insert(idx);
-                *concept_seen.entry(concept.clone()).or_insert(0) += 1;
+                *concept_seen.entry(label.clone()).or_insert(0) += 1;
                 break;
             }
         }
@@ -422,5 +559,28 @@ mod tests {
         assert!(expanded.concepts_pt_en.contains(&"vector".to_string()));
         assert!(expanded.concepts_pt_en.contains(&"database".to_string()));
         assert!(expanded.concepts_pt_en.contains(&"algorithm".to_string()));
+    }
+
+    #[test]
+    fn test_unaccented_pt_detection_word_boundary_glossary_and_mymemory_429() {
+        assert_eq!(detect_language("banco vetorial sistemas distribuidos"), "PT");
+        assert_eq!(detect_language("vector database distributed systems"), "EN");
+
+        let (tr, _) = translate_via_glossary("buscar algoritmos", true);
+        if let Some(ref phrase) = tr {
+            assert!(!phrase.contains("searchr"), "corrupted word: {}", phrase);
+        }
+
+        let rate_limited = r#"{"responseStatus": 429, "responseData": {"translatedText": "MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS"}}"#;
+        assert_eq!(parse_mymemory_translation(rate_limited, "banco vetorial"), None);
+    }
+
+    #[test]
+    fn test_word_boundary_concept_matching_avoids_short_substrings() {
+        let groups = vec![vec!["ia".to_string()], vec!["go".to_string()]];
+        let body = "Este material explica um algoritmo de ordenacao em dados.";
+        let (matched, missing, _) = find_evidence_excerpts_grouped(body, &groups, 4);
+        assert!(matched.is_empty(), "false positive match: {:?}", matched);
+        assert_eq!(missing.len(), 2);
     }
 }

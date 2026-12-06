@@ -40,7 +40,7 @@ const LEVEL_OPTIONS: { id: DifficultyLevel; label: string }[] = [
 
 export function isDirectUrl(value: string): boolean {
   const trimmed = value.trim();
-  return /^https?:\/\/\S+/i.test(trimmed);
+  return /^https?:\/\/\S+$/i.test(trimmed);
 }
 
 export function SearchBar({

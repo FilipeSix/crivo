@@ -212,7 +212,8 @@ export function MaterialCard({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => onSave(card)}
+            onClick={() => (isSaved ? onOpenDetail(card) : onSave(card))}
+            title={isSaved ? "Abrir na Estante / alterar assunto" : "Salvar na Estante"}
             className={`px-2 py-1 border cursor-pointer transition-colors ${
               isSaved
                 ? "border-[#34D399]/50 bg-[#34D399]/10 text-[#34D399]"

@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use async_trait::async_trait;
 use quick_xml::events::Event;
 use quick_xml::Reader;
@@ -5,7 +7,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use crate::models::{InspectedContent, MaterialFormat, RawCandidate};
-use crate::sources::{SourceAdapter, SourceError};
+use crate::sources::{AdapterSearchOutput, SearchQuerySet, SourceAdapter, SourceError};
 use crate::text::detect_language;
 
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
@@ -23,14 +25,20 @@ impl YouTubeAdapter {
         &self,
         url: &str,
     ) -> Result<(RawCandidate, InspectedContent), SourceError> {
-        let html = self
+        let resp = self
             .client
             .get(url)
             .header("User-Agent", USER_AGENT)
             .header("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
             .send()
             .await
-            .map_err(|e| SourceError::Http(e.to_string()))?
+            .map_err(|e| SourceError::Http(e.to_string()))?;
+
+        if !resp.status().is_success() {
+            return Err(SourceError::Http(format!("YouTube HTTP {}", resp.status())));
+        }
+
+        let html = resp
             .text()
             .await
             .map_err(|e| SourceError::Http(e.to_string()))?;
@@ -63,6 +71,38 @@ impl YouTubeAdapter {
         Ok((candidate, inspected))
     }
 
+    async fn search_one(&self, q: &str, limit: usize) -> Result<Vec<RawCandidate>, SourceError> {
+        let url = format!(
+            "https://www.youtube.com/results?search_query={}",
+            urlencoding::encode(q)
+        );
+        let resp = tokio::time::timeout(
+            Duration::from_millis(6500),
+            self.client
+                .get(&url)
+                .header("User-Agent", USER_AGENT)
+                .header("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
+                .send(),
+        )
+        .await
+        .map_err(|_| SourceError::Timeout)?
+        .map_err(|e| SourceError::Http(e.to_string()))?;
+
+        if !resp.status().is_success() {
+            return Err(SourceError::Http(format!("YouTube HTTP {}", resp.status())));
+        }
+        let html = resp
+            .text()
+            .await
+            .map_err(|e| SourceError::Http(e.to_string()))?;
+        if !html.contains("var ytInitialData = ") {
+            return Err(SourceError::Parse(
+                "YouTube retornou página de consentimento/CAPTCHA".into(),
+            ));
+        }
+        Ok(parse_youtube_search_html(&html, limit))
+    }
+
     async fn inspect_from_html(&self, candidate: &RawCandidate, html: &str) -> InspectedContent {
         let description = extract_json_string_field(html, "shortDescription").unwrap_or_default();
         let chapters = extract_chapters_from_description(&description);
@@ -80,11 +120,13 @@ impl YouTubeAdapter {
                 .send()
                 .await
             {
-                if let Ok(xml) = resp.text().await {
-                    let parsed = parse_timedtext_xml(&xml);
-                    if !parsed.trim().is_empty() {
-                        transcript_text = parsed;
-                        has_transcript = true;
+                if resp.status().is_success() {
+                    if let Ok(xml) = resp.text().await {
+                        let parsed = parse_timedtext_xml(&xml);
+                        if !parsed.trim().is_empty() {
+                            transcript_text = parsed;
+                            has_transcript = true;
+                        }
                     }
                 }
             }
@@ -130,47 +172,42 @@ impl SourceAdapter for YouTubeAdapter {
 
     async fn search(
         &self,
-        queries: &[String],
+        queries: &SearchQuerySet,
         limit: usize,
-    ) -> Result<Vec<RawCandidate>, SourceError> {
-        let mut out = Vec::new();
-        for q in queries.iter().take(2) {
-            let url = format!(
-                "https://www.youtube.com/results?search_query={}",
-                urlencoding::encode(q)
-            );
-            let resp = self
-                .client
-                .get(&url)
-                .header("User-Agent", USER_AGENT)
-                .header("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
-                .send()
-                .await
-                .map_err(|e| SourceError::Http(e.to_string()))?;
+    ) -> Result<AdapterSearchOutput, SourceError> {
+        let mut output = AdapterSearchOutput::default();
+        let targets: Vec<String> = queries.all.iter().take(2).cloned().collect();
+        let per_query = (limit / targets.len().max(1)).max(2);
 
-            if !resp.status().is_success() {
-                return Err(SourceError::Http(format!("YouTube HTTP {}", resp.status())));
+        let futs = targets.iter().map(|q| self.search_one(q, per_query));
+        let results = futures::future::join_all(futs).await;
+
+        for res in results {
+            match res {
+                Ok(found) => output.candidates.extend(found),
+                Err(e) => output.warnings.push(format!("YouTube parcial ({})", e)),
             }
-            let html = resp
-                .text()
-                .await
-                .map_err(|e| SourceError::Http(e.to_string()))?;
-            let found = parse_youtube_search_html(&html, limit);
-            out.extend(found);
         }
-        out.truncate(limit);
-        Ok(out)
+
+        output.candidates.truncate(limit);
+        Ok(output)
     }
 
     async fn inspect(&self, candidate: &RawCandidate) -> Result<InspectedContent, SourceError> {
-        let html = self
+        let resp = self
             .client
             .get(&candidate.url)
             .header("User-Agent", USER_AGENT)
             .header("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
             .send()
             .await
-            .map_err(|e| SourceError::Http(e.to_string()))?
+            .map_err(|e| SourceError::Http(e.to_string()))?;
+
+        if !resp.status().is_success() {
+            return Err(SourceError::Http(format!("YouTube HTTP {}", resp.status())));
+        }
+
+        let html = resp
             .text()
             .await
             .map_err(|e| SourceError::Http(e.to_string()))?;
@@ -192,7 +229,11 @@ pub fn parse_timedtext_xml(xml: &str) -> String {
                     .attributes()
                     .flatten()
                     .find(|a| a.key.as_ref() == b"start")
-                    .and_then(|a| std::str::from_utf8(&a.value).ok().and_then(|s| s.parse::<f64>().ok()));
+                    .and_then(|a| {
+                        std::str::from_utf8(&a.value)
+                            .ok()
+                            .and_then(|s| s.parse::<f64>().ok())
+                    });
             }
             Ok(Event::Text(t)) => {
                 if let Ok(raw) = t.unescape() {
@@ -278,7 +319,6 @@ fn collect_video_renderers(val: &Value, out: &mut Vec<RawCandidate>, limit: usiz
                         .and_then(Value::as_str)
                         .unwrap_or("");
                     let duration_minutes = parse_clock_minutes(length_txt);
-                    // Skip ultra-short Shorts (< 2 min)
                     if duration_minutes.map(|m| m < 2).unwrap_or(false) {
                         return;
                     }

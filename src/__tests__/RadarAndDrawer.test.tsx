@@ -136,4 +136,92 @@ describe("RadarView & DetailDrawer", () => {
       "Excelente material, vale muito estudar."
     );
   });
+
+  it("clicking saved Estante button on MaterialCard opens detail instead of overwriting collection", async () => {
+    const user = userEvent.setup();
+    const card = makeCard("1", "Saved Guide", 90);
+    const onOpenCard = vi.fn();
+    const onSaveCard = vi.fn();
+
+    render(
+      <RadarView
+        loading={false}
+        events={[]}
+        response={{
+          query: "guide",
+          expandedQueries: ["guide"],
+          approved: [card],
+          discarded: [],
+          warnings: [],
+          elapsedMs: 100,
+        }}
+        error={null}
+        savedUrls={new Set([card.url])}
+        onSearch={vi.fn()}
+        onInspectUrl={vi.fn()}
+        onOpenCard={onOpenCard}
+        onSaveCard={onSaveCard}
+        onCompareWithAi={vi.fn()}
+        onOpenExternal={vi.fn()}
+      />
+    );
+
+    await user.click(screen.getByRole("button", { name: /✓ Estante/i }));
+    expect(onOpenCard).toHaveBeenCalledWith(card);
+    expect(onSaveCard).not.toHaveBeenCalled();
+  });
+
+  it("preserves verdict confirmation when unsaved card transitions to saved shelfItem", async () => {
+    const user = userEvent.setup();
+    const card = makeCard("1", "Vector DB", 91);
+    const onSaveVerdict = vi.fn().mockResolvedValue(undefined);
+
+    const { rerender } = render(
+      <DetailDrawer
+        card={card}
+        shelfItem={null}
+        collections={["Gerais"]}
+        goal="vector"
+        onClose={vi.fn()}
+        onOpenExternal={vi.fn()}
+        onSaveToShelf={vi.fn()}
+        onUpdateShelfItem={vi.fn()}
+        onDeleteShelfItem={vi.fn()}
+        onCopyAiPrompt={vi.fn()}
+        onSaveVerdict={onSaveVerdict}
+      />
+    );
+
+    await user.type(screen.getByPlaceholderText(/cole aqui o veredito/i), "Muito bom!");
+    await user.click(screen.getByRole("button", { name: /salvar veredito/i }));
+    expect(screen.getByText(/Veredito salvo na Estante/i)).toBeInTheDocument();
+
+    rerender(
+      <DetailDrawer
+        card={card}
+        shelfItem={{
+          id: "new-id",
+          url: card.url,
+          collection: "Gerais",
+          status: "toStudy",
+          notes: "",
+          aiVerdict: "Muito bom!",
+          card,
+          createdAt: "2026-12-06T00:00:00Z",
+          updatedAt: "2026-12-06T00:00:00Z",
+        }}
+        collections={["Gerais"]}
+        goal="vector"
+        onClose={vi.fn()}
+        onOpenExternal={vi.fn()}
+        onSaveToShelf={vi.fn()}
+        onUpdateShelfItem={vi.fn()}
+        onDeleteShelfItem={vi.fn()}
+        onCopyAiPrompt={vi.fn()}
+        onSaveVerdict={onSaveVerdict}
+      />
+    );
+
+    expect(screen.getByText(/Veredito salvo na Estante/i)).toBeInTheDocument();
+  });
 });

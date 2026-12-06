@@ -30,12 +30,23 @@ import type {
   TelemetryEvent,
 } from "./types/crivo";
 
+function canonicalizeUrl(raw: string): string {
+  try {
+    const u = new URL(raw);
+    u.hash = "";
+    return u.toString().replace(/\/+$/, "").toLowerCase();
+  } catch {
+    return raw.trim().toLowerCase();
+  }
+}
+
 export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>("radar");
   const [loading, setLoading] = useState(false);
   const [events, setEvents] = useState<TelemetryEvent[]>([]);
   const [response, setResponse] = useState<SearchResponse | null>(null);
   const [lastGoal, setLastGoal] = useState("");
+  const [drawerGoal, setDrawerGoal] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const [shelfItems, setShelfItems] = useState<ShelfItem[]>([]);
@@ -115,13 +126,14 @@ export default function App() {
   }, []);
 
   const savedUrls = useMemo(
-    () => new Set(shelfItems.map((i) => i.url)),
+    () => new Set(shelfItems.map((i) => canonicalizeUrl(i.url))),
     [shelfItems]
   );
 
   const activeShelfItem = useMemo(() => {
     if (!drawerCard) return null;
-    return shelfItems.find((i) => i.url === drawerCard.url) ?? null;
+    const key = canonicalizeUrl(drawerCard.url);
+    return shelfItems.find((i) => canonicalizeUrl(i.url) === key) ?? null;
   }, [drawerCard, shelfItems]);
 
   async function handleSearch(req: SearchRequest) {
@@ -159,6 +171,7 @@ export default function App() {
         warnings: [],
         elapsedMs: 0,
       });
+      setDrawerGoal(mustHave ?? `Inspeção direta: ${url}`);
       setDrawerCard(card);
       setCompareCards(undefined);
     } catch (err) {
@@ -207,16 +220,26 @@ export default function App() {
     goal: string,
     cards: MaterialCard[]
   ): Promise<AiPromptBundle> {
-    const bundle = await buildAiPrompt(goal, cards);
-    await copyToClipboard(bundle.prompt);
-    showToast("Prompt copiado para a área de transferência!");
-    return bundle;
+    try {
+      const bundle = await buildAiPrompt(goal, cards);
+      await copyToClipboard(bundle.prompt);
+      showToast("Prompt copiado para a área de transferência!");
+      return bundle;
+    } catch (err) {
+      showToast(`Erro ao copiar prompt: ${String(err)}`);
+      throw err;
+    }
   }
 
   async function handleSaveVerdict(cards: MaterialCard[], verdict: string) {
-    await saveAiVerdict(cards, verdict);
-    await refreshShelf();
-    showToast("Veredito da IA salvo na Estante!");
+    try {
+      await saveAiVerdict(cards, verdict);
+      await refreshShelf();
+      showToast("Veredito da IA salvo na Estante!");
+    } catch (err) {
+      showToast(`Erro ao salvar veredito: ${String(err)}`);
+      throw err;
+    }
   }
 
   return (
@@ -242,11 +265,13 @@ export default function App() {
               onInspectUrl={handleInspectUrl}
               onOpenCard={(card) => {
                 setCompareCards(undefined);
+                setDrawerGoal(lastGoal);
                 setDrawerCard(card);
               }}
               onSaveCard={(card) => void handleSaveToShelf(card, "Gerais")}
               onCompareWithAi={(cards) => {
                 setDrawerCard(null);
+                setDrawerGoal(lastGoal);
                 setCompareCards(cards);
               }}
               onOpenExternal={(url) => void openExternalUrl(url)}
@@ -257,6 +282,7 @@ export default function App() {
               collections={collections}
               onOpenItem={(item) => {
                 setCompareCards(undefined);
+                setDrawerGoal(`Estudar material salvo em #${item.collection}`);
                 setDrawerCard(item.card);
               }}
               onStatusChange={(id, st) =>
@@ -273,7 +299,7 @@ export default function App() {
         compareCards={compareCards}
         shelfItem={activeShelfItem}
         collections={collections.map((c) => c.name)}
-        goal={lastGoal}
+        goal={drawerGoal}
         onClose={() => {
           setDrawerCard(null);
           setCompareCards(undefined);
