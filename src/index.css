@@ -1,1 +1,121 @@
 @import "tailwindcss";
+
+@layer base {
+  :root {
+    --crivo-bg: #0a0c0e;
+    --crivo-surface: #111418;
+    --crivo-surface-2: #161b22;
+    --crivo-border: #242b35;
+    --crivo-border-strong: #34d39955;
+    --crivo-emerald: #34d399;
+    --crivo-amber: #f59e0b;
+    --crivo-rose: #fb7185;
+    --crivo-cyan: #38bdf8;
+    --crivo-text: #e6edf3;
+    --crivo-muted: #8b949e;
+    font-family: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color-scheme: dark;
+  }
+
+  body {
+    background-color: var(--crivo-bg);
+    background-image:
+      radial-gradient(ellipse 80% 45% at 50% -10%, rgba(52, 211, 153, 0.08), transparent 70%),
+      radial-gradient(rgba(148, 163, 184, 0.05) 1px, transparent 0);
+    background-size: 100% 100%, 24px 24px;
+    color: var(--crivo-text);
+    margin: 0;
+    overflow-x: hidden;
+  }
+}
+
+.font-prose {
+  font-family: "Inter", system-ui, -apple-system, sans-serif;
+}
+
+.font-mono-tui {
+  font-family: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.tui-panel {
+  background: linear-gradient(180deg, rgba(17, 20, 24, 0.96), rgba(12, 15, 19, 0.98));
+  border: 1px solid var(--crivo-border);
+  box-shadow: 0 12px 32px -18px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+
+.tui-panel-active {
+  border-color: rgba(52, 211, 153, 0.42);
+  box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.12), 0 14px 36px -18px rgba(52, 211, 153, 0.25);
+}
+
+@keyframes cursorBlink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+@keyframes scanSweep {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(220%); }
+}
+
+@keyframes cardBoot {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+    filter: blur(2px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+@keyframes pulseEmerald {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.35); }
+  50% { box-shadow: 0 0 14px 2px rgba(52, 211, 153, 0.2); }
+}
+
+.animate-cursor {
+  animation: cursorBlink 1.05s steps(1, end) infinite;
+}
+
+.animate-scan-sweep {
+  animation: scanSweep 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animate-card-boot {
+  animation: cardBoot 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-pulse-emerald {
+  animation: pulseEmerald 2.2s ease-in-out infinite;
+}
+
+/* Subtle terminal scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #0a0c0e;
+}
+::-webkit-scrollbar-thumb {
+  background: #242b35;
+  border-radius: 2px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #34d39977;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-cursor,
+  .animate-scan-sweep,
+  .animate-card-boot,
+  .animate-pulse-emerald {
+    animation: none !important;
+  }
+  * {
+    transition-duration: 0.01ms !important;
+  }
+}
