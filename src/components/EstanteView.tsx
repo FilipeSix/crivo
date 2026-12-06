@@ -5,6 +5,7 @@ import type {
   ShelfStatus,
 } from "../types/crivo";
 import { AsciiBar } from "./AsciiBar";
+import { BoxFrame } from "./BoxFrame";
 
 interface EstanteViewProps {
   items: ShelfItem[];
@@ -15,10 +16,10 @@ interface EstanteViewProps {
 }
 
 const STATUS_TABS: { id: ShelfStatus | "all"; label: string }[] = [
-  { id: "all", label: "Todos" },
-  { id: "toStudy", label: "Para estudar" },
-  { id: "studying", label: "Estudando" },
-  { id: "done", label: "Concluído" },
+  { id: "all", label: "todos" },
+  { id: "toStudy", label: "para estudar" },
+  { id: "studying", label: "estudando" },
+  { id: "done", label: "concluído" },
 ];
 
 function statusLabel(status: ShelfStatus): { label: string; cls: string } {
@@ -65,53 +66,54 @@ export function EstanteView({
   }, [items, selectedCollection, selectedStatus, localQuery]);
 
   return (
-    <div className="space-y-5 pb-16">
-      <div className="crivo-command-box overflow-hidden">
-        <div className="flex items-center justify-between px-4 py-2 border-b border-[var(--line)] text-[12px]">
-          <div className="flex items-center gap-2">
-            <span className="text-[var(--accent)]">~/estante</span>
-            <span className="text-[var(--dim)]">·</span>
-            <span className="text-[var(--dim)]">
-              sqlite local · {items.length}{" "}
-              {items.length === 1 ? "salvo" : "salvos"}
-            </span>
-          </div>
-        </div>
-
-        <div className="p-4 space-y-3">
-          <div className="flex items-center gap-2.5 bg-[var(--bg-raised)] border border-[var(--line)] focus-within:border-[var(--accent)] px-3 py-2 text-[12px]">
-            <span className="text-[var(--accent)] font-bold">/</span>
+    <div className="space-y-4 pb-16">
+      <BoxFrame
+        title="~/estante"
+        right={
+          <span className="text-[var(--dim)]">
+            sqlite local · {items.length} {items.length === 1 ? "salvo" : "salvos"}
+          </span>
+        }
+      >
+        <div className="space-y-2.5">
+          {/* Prompt filter */}
+          <div className="flex items-center gap-2 py-0.5 text-[12px]">
+            <span className="text-[var(--accent)] font-bold">❯</span>
             <input
               type="text"
               value={localQuery}
               onChange={(e) => setLocalQuery(e.target.value)}
               placeholder="filtrar na estante por título, assunto, anotação ou veredito..."
-              className="w-full bg-transparent text-[12px] text-[var(--fg)] placeholder-[var(--dim)] focus:outline-none"
+              className="w-full bg-transparent text-[13px] text-[var(--fg)] placeholder-[var(--dim)] focus:outline-none"
             />
           </div>
 
+          {/* Bracket-text Status Filter */}
           <div
             role="group"
             aria-label="Filtrar por status"
-            className="inline-flex flex-wrap items-center gap-1 text-[12px]"
+            className="pt-2 border-t border-[var(--line)] flex flex-wrap items-center gap-2.5 text-[12px]"
           >
-            {STATUS_TABS.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setSelectedStatus(tab.id)}
-                className={`px-2 py-0.5 border transition-colors cursor-pointer ${
-                  selectedStatus === tab.id
-                    ? "border-[var(--accent)] text-[var(--accent)] font-bold"
-                    : "border-transparent text-[var(--dim)] hover:text-[var(--fg)]"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+            {STATUS_TABS.map((tab) => {
+              const active = selectedStatus === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setSelectedStatus(tab.id)}
+                  className={`cursor-pointer transition-colors ${
+                    active
+                      ? "text-[var(--accent)] underline underline-offset-4 font-bold"
+                      : "text-[var(--dim)] hover:text-[var(--fg)]"
+                  }`}
+                >
+                  {active ? `[${tab.label}]` : tab.label}
+                </button>
+              );
+            })}
           </div>
         </div>
-      </div>
+      </BoxFrame>
 
       {collections.length > 0 && (
         <section
@@ -121,7 +123,7 @@ export function EstanteView({
           <button
             type="button"
             onClick={() => setSelectedCollection(null)}
-            className={`p-3.5 text-left border transition-colors cursor-pointer space-y-1 ${
+            className={`p-3 text-left border transition-colors cursor-pointer space-y-1 ${
               selectedCollection === null
                 ? "border-[var(--accent)] bg-[var(--bg-raised)]"
                 : "border-[var(--line)] bg-[var(--bg)] hover:bg-[var(--bg-raised)]"
@@ -148,7 +150,7 @@ export function EstanteView({
                 key={col.name}
                 type="button"
                 onClick={() => setSelectedCollection(active ? null : col.name)}
-                className={`p-3.5 text-left border transition-colors cursor-pointer space-y-1.5 ${
+                className={`p-3 text-left border transition-colors cursor-pointer space-y-1.5 ${
                   active
                     ? "border-[var(--accent)] bg-[var(--bg-raised)]"
                     : "border-[var(--line)] bg-[var(--bg)] hover:bg-[var(--bg-raised)]"
@@ -175,12 +177,14 @@ export function EstanteView({
       )}
 
       {filtered.length === 0 ? (
-        <div className="tui-panel p-8 text-center text-[12px] text-[var(--dim)] space-y-2">
-          <div>nenhum item encontrado na estante</div>
-          <p>
-            salve materiais do radar ou cole um veredito de ia para organizá-los aqui.
-          </p>
-        </div>
+        <BoxFrame title="itens" raised>
+          <div className="py-6 text-center text-[12px] text-[var(--dim)] space-y-1">
+            <div>nenhum item encontrado na estante</div>
+            <p>
+              salve materiais do radar ou cole um veredito de ia para organizá-los aqui.
+            </p>
+          </div>
+        </BoxFrame>
       ) : (
         <div className="space-y-2.5">
           {filtered.map((item) => {
@@ -230,23 +234,23 @@ export function EstanteView({
                     onChange={(e) =>
                       onStatusChange(item.id, e.target.value as ShelfStatus)
                     }
-                    className="bg-[var(--bg)] border border-[var(--line)] px-2 py-1 text-[12px] text-[var(--fg)] focus:border-[var(--accent)] focus:outline-none cursor-pointer"
+                    className="bg-[var(--bg)] border border-[var(--line)] px-2 py-0.5 text-[12px] text-[var(--fg)] focus:border-[var(--accent)] focus:outline-none cursor-pointer"
                   >
                     <option value="toStudy" className="bg-[var(--bg)]">
-                      Para estudar
+                      para estudar
                     </option>
                     <option value="studying" className="bg-[var(--bg)]">
-                      Estudando
+                      estudando
                     </option>
                     <option value="done" className="bg-[var(--bg)]">
-                      Concluído
+                      concluído
                     </option>
                   </select>
 
                   <button
                     type="button"
                     onClick={() => onOpenItem(item)}
-                    className="px-1.5 py-0.5 text-[var(--fg)] hover:bg-[var(--accent)] hover:text-[var(--bg)] transition-colors cursor-pointer"
+                    className="tui-action"
                   >
                     [raio-x]
                   </button>
@@ -254,7 +258,7 @@ export function EstanteView({
                   <button
                     type="button"
                     onClick={() => onOpenExternal(item.url)}
-                    className="px-1.5 py-0.5 text-[var(--dim)] hover:bg-[var(--accent)] hover:text-[var(--bg)] transition-colors cursor-pointer"
+                    className="tui-action-dim"
                   >
                     [abrir ↗]
                   </button>

@@ -147,7 +147,7 @@ describe("SearchBar & TelemetryConsole", () => {
     );
 
     expect(
-      screen.getByText(/5 materiais filtrados em 2\.4s/i)
+      screen.getByText(/5 aprovados · 2 descartados · 2\.4s/i)
     ).toBeInTheDocument();
     expect(screen.queryByText(/3 vídeos validados/i)).not.toBeInTheDocument();
 

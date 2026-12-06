@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { TelemetryEvent, TelemetryStatus } from "../types/crivo";
 import { AsciiBar } from "./AsciiBar";
-import { AsciiRadarMatrix } from "./AsciiRadar";
+import { BoxFrame } from "./BoxFrame";
 
 interface TelemetrySummary {
   approvedCount: number;
@@ -68,25 +68,22 @@ export function TelemetryConsole({
     };
   }, [active]);
 
-  if (!active && events.length === 0) return null;
+  if (!active && events.length === 0 && !summary) return null;
 
   const latestBySource = new Map<string, TelemetryEvent>();
   for (const ev of events) {
     latestBySource.set(ev.sourceId, ev);
   }
   const rows = Array.from(latestBySource.values());
-  const activeWorkers = rows.filter(
-    (r) => r.status === "scan" || r.status === "fetch" || r.status === "parse"
-  ).length;
-  const completedWorkers = rows.length - activeWorkers;
   const warnCount = rows.filter((r) => r.status === "warn").length;
   const spinner = BRAILLE_FRAMES[frame % BRAILLE_FRAMES.length];
 
+  // Minimalist 1-line status bar when search is complete
   if (!active && !expandedWhenIdle) {
     const headline = summary
-      ? `${summary.approvedCount} ${
-          summary.approvedCount === 1 ? "material filtrado" : "materiais filtrados"
-        } em ${(summary.elapsedMs / 1000).toFixed(1)}s`
+      ? `${summary.approvedCount} aprovados · ${summary.discardedCount} descartados · ${(
+          summary.elapsedMs / 1000
+        ).toFixed(1)}s`
       : `varredura concluída · ${rows.length} ${
           rows.length === 1 ? "fonte" : "fontes"
         }`;
@@ -94,150 +91,129 @@ export function TelemetryConsole({
     return (
       <section
         aria-label="Telemetria ao vivo"
-        className="flex items-center justify-between gap-3 px-3 py-1.5 bg-[var(--bg-raised)] border border-[var(--line)] text-[12px]"
+        className="flex items-center justify-between gap-3 py-1 border-b border-[var(--line)] text-[12px] text-[var(--dim)]"
       >
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-[var(--accent)] shrink-0">●</span>
-          <span className="text-[var(--dim)] truncate">{headline}</span>
+          <span className="truncate">{headline}</span>
           {warnCount > 0 && (
             <span className="text-[var(--warn)] shrink-0">
               · {warnCount} {warnCount === 1 ? "aviso" : "avisos"}
             </span>
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => setExpandedWhenIdle(true)}
-          className="shrink-0 text-[12px] text-[var(--dim)] hover:text-[var(--accent)] transition-colors cursor-pointer"
-        >
-          [ver log]
-        </button>
+        {events.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setExpandedWhenIdle(true)}
+            className="tui-action-dim shrink-0"
+          >
+            [ver log]
+          </button>
+        )}
       </section>
     );
   }
 
   return (
-    <section
-      aria-label="Telemetria ao vivo"
-      className={`tui-panel overflow-hidden text-[12px] ${
-        active ? "tui-panel-active" : ""
-      }`}
-    >
-      <div className="flex items-center justify-between px-4 py-2 border-b border-[var(--line)] bg-[var(--bg)]">
-        <div className="flex items-center gap-2">
-          <span className="text-[var(--accent)]">
-            {active ? spinner : "●"}
+    <section aria-label="Telemetria ao vivo">
+      <BoxFrame
+        title={active ? `${spinner} buscando` : "log da varredura"}
+        active={active}
+        raised
+        right={
+          <span className="inline-flex items-center gap-2 text-[12px]">
+            {active && (
+              <span className="text-[var(--dim)] tabular-nums">
+                {(elapsedTenths / 10).toFixed(1)}s
+              </span>
+            )}
+            {events.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowRaw((s) => !s)}
+                className="tui-action-dim"
+              >
+                {showRaw ? "[- bruto]" : `[+ bruto (${events.length})]`}
+              </button>
+            )}
+            {!active && (
+              <button
+                type="button"
+                onClick={() => setExpandedWhenIdle(false)}
+                className="tui-action-dim"
+              >
+                [recolher]
+              </button>
+            )}
           </span>
-          <span className="text-[var(--fg)] font-bold">
-            {active ? "telemetria ao vivo" : "log da varredura"}
-          </span>
-          {active && (
-            <span className="text-[var(--dim)] tabular-nums">
-              {(elapsedTenths / 10).toFixed(1)}s
-            </span>
+        }
+      >
+        <div className="space-y-1.5 text-[12px]">
+          {rows.length === 0 && active && (
+            <div className="flex items-center gap-2 text-[var(--dim)]">
+              <span className="text-[var(--accent)]">{spinner}</span>
+              <span>inicializando adaptadores paralelos em rust...</span>
+            </div>
           )}
-        </div>
 
-        <div className="flex items-center gap-3">
-          {events.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowRaw((s) => !s)}
-              className="text-[var(--dim)] hover:text-[var(--accent)] transition-colors cursor-pointer"
-            >
-              {showRaw ? "[- ocultar bruto]" : `[+ log bruto (${events.length})]`}
-            </button>
-          )}
-          {!active && (
-            <button
-              type="button"
-              onClick={() => setExpandedWhenIdle(false)}
-              className="text-[var(--dim)] hover:text-[var(--fg)] transition-colors cursor-pointer"
-            >
-              [recolher]
-            </button>
-          )}
-        </div>
-      </div>
-
-      <div className="p-4 space-y-3">
-        {active && (
-          <AsciiRadarMatrix
-            frame={frame}
-            activeWorkers={activeWorkers}
-            completedWorkers={completedWorkers}
-            totalWorkers={rows.length}
-          />
-        )}
-
-        {rows.length === 0 && active && (
-          <div className="flex items-center gap-2 text-[var(--dim)] px-1">
-            <span className="text-[var(--accent)]">{spinner}</span>
-            <span>inicializando adaptadores paralelos em rust...</span>
-          </div>
-        )}
-
-        {rows.length > 0 && (
-          <div className="space-y-1.5">
-            {rows.map((ev) => {
-              const b = badgeStyle(ev.status);
-              const isRunning =
-                ev.status === "scan" ||
-                ev.status === "fetch" ||
-                ev.status === "parse";
-              return (
-                <div
-                  key={ev.sourceId}
-                  className="grid grid-cols-[16px_64px_96px_1fr_auto] items-center gap-2 py-0.5 text-[12px]"
-                >
-                  <span
-                    className={
-                      isRunning
-                        ? "text-[var(--accent)]"
-                        : ev.status === "warn"
-                          ? "text-[var(--warn)]"
-                          : ev.status === "skip"
-                            ? "text-[var(--dim)]"
-                            : "text-[var(--ok)]"
-                    }
-                  >
-                    {isRunning && active
-                      ? spinner
+          {rows.map((ev) => {
+            const b = badgeStyle(ev.status);
+            const isRunning =
+              ev.status === "scan" ||
+              ev.status === "fetch" ||
+              ev.status === "parse";
+            return (
+              <div
+                key={ev.sourceId}
+                className="grid grid-cols-[14px_62px_92px_1fr_auto] items-center gap-2 py-0.5"
+              >
+                <span
+                  className={
+                    isRunning
+                      ? "text-[var(--accent)]"
                       : ev.status === "warn"
-                        ? "!"
+                        ? "text-[var(--warn)]"
                         : ev.status === "skip"
-                          ? "·"
-                          : "●"}
-                  </span>
-                  <span className={b.cls}>{b.tag}</span>
-                  <span className="text-[var(--fg)] truncate">{ev.sourceId}</span>
-                  <span className="text-[var(--dim)] truncate">{ev.message}</span>
-                  <AsciiBar
-                    value={ev.progress}
-                    blocks={8}
-                    tone={ev.status === "warn" ? "amber" : "emerald"}
-                  />
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {showRaw && events.length > 0 && (
-          <div className="mt-2 pt-2.5 border-t border-[var(--line)] max-h-36 overflow-y-auto space-y-1 text-[12px] text-[var(--dim)]">
-            {events.map((ev, i) => (
-              <div key={`${ev.sourceId}-${i}`} className="truncate">
-                <span>[{String(i + 1).padStart(2, "0")}]</span>{" "}
-                <span className={badgeStyle(ev.status).cls}>
-                  {badgeStyle(ev.status).tag}
-                </span>{" "}
-                <span className="text-[var(--fg)]">{ev.sourceId}</span> —{" "}
-                {ev.message}
+                          ? "text-[var(--dim)]"
+                          : "text-[var(--ok)]"
+                  }
+                >
+                  {isRunning && active
+                    ? spinner
+                    : ev.status === "warn"
+                      ? "!"
+                      : ev.status === "skip"
+                        ? "·"
+                        : "●"}
+                </span>
+                <span className={b.cls}>{b.tag}</span>
+                <span className="text-[var(--fg)] truncate">{ev.sourceId}</span>
+                <span className="text-[var(--dim)] truncate">{ev.message}</span>
+                <AsciiBar
+                  value={ev.progress}
+                  blocks={10}
+                  tone={ev.status === "warn" ? "amber" : "emerald"}
+                />
               </div>
-            ))}
-          </div>
-        )}
-      </div>
+            );
+          })}
+
+          {showRaw && events.length > 0 && (
+            <div className="mt-2 pt-2 border-t border-[var(--line)] max-h-36 overflow-y-auto space-y-1 text-[11px] text-[var(--dim)]">
+              {events.map((ev, i) => (
+                <div key={`${ev.sourceId}-${i}`} className="truncate">
+                  <span>[{String(i + 1).padStart(2, "0")}]</span>{" "}
+                  <span className={badgeStyle(ev.status).cls}>
+                    {badgeStyle(ev.status).tag}
+                  </span>{" "}
+                  <span className="text-[var(--fg)]">{ev.sourceId}</span> —{" "}
+                  {ev.message}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </BoxFrame>
     </section>
   );
 }

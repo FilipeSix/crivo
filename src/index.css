@@ -115,6 +115,34 @@
   border-color: var(--accent);
 }
 
+.tui-action {
+  color: var(--fg);
+  padding: 0 4px;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease), color 140ms var(--ease);
+}
+
+.tui-action:hover,
+.tui-action:focus-visible {
+  background-color: var(--accent);
+  color: var(--bg);
+  outline: none;
+}
+
+.tui-action-dim {
+  color: var(--dim);
+  padding: 0 4px;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease), color 140ms var(--ease);
+}
+
+.tui-action-dim:hover,
+.tui-action-dim:focus-visible {
+  background-color: var(--accent);
+  color: var(--bg);
+  outline: none;
+}
+
 .crivo-command-box {
   background-color: var(--bg);
   border: 1px solid var(--line);
