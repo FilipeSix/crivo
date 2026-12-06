@@ -8,8 +8,10 @@ use crate::models::{
     AiPromptBundle, CollectionSummary, DifficultyLevel, LanguageFilter, MaterialCard,
     SearchRequest, SearchResponse, ShelfItem, ShelfStatus, TelemetryEvent, TelemetryStatus,
 };
+use crate::query::{build_study_search_query, parse_user_query};
 use crate::scoring::{
-    score_candidate_with_context, score_direct_url, ScoreOutcome, SearchScoringContext,
+    diversify_ranked_cards, score_candidate_with_context, score_direct_url, ScoreOutcome,
+    SearchScoringContext,
 };
 use crate::sources::{
     default_adapters, inspect_single_url, now_ms, run_search_pipeline, SearchQuerySet,
@@ -25,19 +27,6 @@ fn emit_telemetry(app: &AppHandle, event: TelemetryEvent) {
     let _ = app.emit("crivo://telemetry", event);
 }
 
-fn append_level_suffix(query: &str, level: DifficultyLevel, is_pt: bool) -> String {
-    let suffix = match (level, is_pt) {
-        (DifficultyLevel::Beginner, true) => " tutorial iniciante",
-        (DifficultyLevel::Intermediate, true) => " guia pratico",
-        (DifficultyLevel::Advanced, true) => " aprofundado arquitetura",
-        (DifficultyLevel::Beginner, false) => " beginner tutorial",
-        (DifficultyLevel::Intermediate, false) => " practical guide",
-        (DifficultyLevel::Advanced, false) => " deep dive internals",
-        (DifficultyLevel::Any, _) => "",
-    };
-    format!("{}{}", query.trim(), suffix)
-}
-
 #[tauri::command]
 pub async fn search_materials(
     app: AppHandle,
@@ -50,23 +39,35 @@ pub async fn search_materials(
         return Err("Digite o que você quer aprender antes de buscar.".into());
     }
 
+    let parsed = parse_user_query(trimmed, request.level);
+    let effective_level = parsed.effective_level;
+    let core = parsed.core_subject.clone();
+
+    emit_telemetry(
+        &app,
+        TelemetryEvent {
+            source_id: "bilingual".into(),
+            status: TelemetryStatus::Scan,
+            message: parsed.summary_tag(),
+            progress: 15,
+            timestamp_ms: now_ms(),
+        },
+    );
+
     let mut warnings = Vec::new();
 
-    let (query_set, concept_groups) = if request.language == LanguageFilter::Both {
-        emit_telemetry(
-            &app,
-            TelemetryEvent {
-                source_id: "bilingual".into(),
-                status: TelemetryStatus::Scan,
-                message: "expandindo consulta PT ↔ EN".into(),
-                progress: 10,
-                timestamp_ms: now_ms(),
-            },
-        );
+    // Always translate when PT+EN is active OR when input language differs from selected filter
+    // (e.g., user typed "python do zero" in PT while EN filter is selected).
+    let needs_cross_lang = !parsed.is_universal_proper_noun()
+        && (request.language == LanguageFilter::Both
+            || (request.language == LanguageFilter::En && parsed.detected_language == "PT")
+            || (request.language == LanguageFilter::Pt && parsed.detected_language == "EN"));
+
+    let (query_set, concept_groups) = if needs_cross_lang {
         let expanded =
-            expand_bilingual_query(trimmed, request.must_have.as_deref(), &state.client).await;
+            expand_bilingual_query(&core, request.must_have.as_deref(), &state.client).await;
         if let Some(w) = expanded.fallback_warning {
-            if expanded.translated.is_none() {
+            if expanded.translated.is_none() && request.language == LanguageFilter::Both {
                 emit_telemetry(
                     &app,
                     TelemetryEvent {
@@ -84,7 +85,7 @@ pub async fn search_materials(
                     TelemetryEvent {
                         source_id: "bilingual".into(),
                         status: TelemetryStatus::Ok,
-                        message: format!("consultas (glossário): {}", expanded.search_queries.join(" | ")),
+                        message: parsed.summary_tag(),
                         progress: 100,
                         timestamp_ms: now_ms(),
                     },
@@ -96,21 +97,24 @@ pub async fn search_materials(
                 TelemetryEvent {
                     source_id: "bilingual".into(),
                     status: TelemetryStatus::Ok,
-                    message: format!("consultas: {}", expanded.search_queries.join(" | ")),
+                    message: parsed.summary_tag(),
                     progress: 100,
                     timestamp_ms: now_ms(),
                 },
             );
         }
 
-        let pt_q = expanded
-            .pt_query
-            .as_deref()
-            .map(|q| append_level_suffix(q, request.level, true));
-        let en_q = expanded
-            .en_query
-            .as_deref()
-            .map(|q| append_level_suffix(q, request.level, false));
+        let pt_core = expanded.pt_query.clone().unwrap_or_else(|| core.clone());
+        let en_core = expanded.en_query.clone().unwrap_or_else(|| core.clone());
+
+        let pt_q = match request.language {
+            LanguageFilter::En => None,
+            _ => Some(build_study_search_query(&pt_core, effective_level, true)),
+        };
+        let en_q = match request.language {
+            LanguageFilter::Pt => None,
+            _ => Some(build_study_search_query(&en_core, effective_level, false)),
+        };
 
         let mut all = Vec::new();
         if let Some(ref p) = pt_q {
@@ -122,7 +126,7 @@ pub async fn search_materials(
             }
         }
         if all.is_empty() {
-            all.push(append_level_suffix(trimmed, request.level, false));
+            all.push(build_study_search_query(&core, effective_level, false));
         }
 
         (
@@ -130,24 +134,58 @@ pub async fn search_materials(
                 pt: pt_q,
                 en: en_q,
                 all,
+                core_subject: en_core,
+                domain: parsed.domain,
             },
             expanded.concept_groups,
         )
     } else {
-        let is_pt = request.language == LanguageFilter::Pt;
-        let q = append_level_suffix(trimmed, request.level, is_pt);
-        let groups = build_concept_groups(trimmed, request.must_have.as_deref(), None);
-        let qs = if is_pt {
-            SearchQuerySet {
-                pt: Some(q.clone()),
-                en: None,
-                all: vec![q],
+        let groups = build_concept_groups(&core, request.must_have.as_deref(), None);
+        emit_telemetry(
+            &app,
+            TelemetryEvent {
+                source_id: "bilingual".into(),
+                status: TelemetryStatus::Ok,
+                message: parsed.summary_tag(),
+                progress: 100,
+                timestamp_ms: now_ms(),
+            },
+        );
+        let qs = match request.language {
+            LanguageFilter::Both => {
+                let pt_q = build_study_search_query(&core, effective_level, true);
+                let en_q = build_study_search_query(&core, effective_level, false);
+                let mut all = vec![pt_q.clone()];
+                if !en_q.eq_ignore_ascii_case(&pt_q) {
+                    all.push(en_q.clone());
+                }
+                SearchQuerySet {
+                    pt: Some(pt_q),
+                    en: Some(en_q),
+                    all,
+                    core_subject: core.clone(),
+                    domain: parsed.domain,
+                }
             }
-        } else {
-            SearchQuerySet {
-                pt: None,
-                en: Some(q.clone()),
-                all: vec![q],
+            LanguageFilter::Pt => {
+                let q = build_study_search_query(&core, effective_level, true);
+                SearchQuerySet {
+                    pt: Some(q.clone()),
+                    en: None,
+                    all: vec![q],
+                    core_subject: core.clone(),
+                    domain: parsed.domain,
+                }
+            }
+            LanguageFilter::En => {
+                let q = build_study_search_query(&core, effective_level, false);
+                SearchQuerySet {
+                    pt: None,
+                    en: Some(q.clone()),
+                    all: vec![q],
+                    core_subject: core.clone(),
+                    domain: parsed.domain,
+                }
             }
         };
         (qs, groups)
@@ -177,7 +215,7 @@ pub async fn search_materials(
     let mut approved = Vec::new();
     let mut discarded = Vec::new();
     let scoring_ctx = SearchScoringContext {
-        raw_query: trimmed,
+        raw_query: &core,
         requested_formats: &request.formats,
     };
 
@@ -187,7 +225,7 @@ pub async fn search_materials(
             &content,
             &concept_groups,
             request.language,
-            request.level,
+            effective_level,
             &scoring_ctx,
         ) {
             ScoreOutcome::Approved(card) => approved.push(card),
@@ -201,6 +239,7 @@ pub async fn search_materials(
             .then_with(|| b.breakdown.coverage.unwrap_or(0).cmp(&a.breakdown.coverage.unwrap_or(0)))
             .then_with(|| b.breakdown.trust.cmp(&a.breakdown.trust))
     });
+    let approved = diversify_ranked_cards(approved);
     discarded.sort_by(|a, b| b.score.cmp(&a.score));
 
     let elapsed_ms = start.elapsed().as_millis() as u64;
@@ -220,9 +259,12 @@ pub async fn search_materials(
         },
     );
 
+    let mut display_expanded = vec![parsed.summary_tag()];
+    display_expanded.extend(query_set.all);
+
     Ok(SearchResponse {
         query: trimmed.to_string(),
-        expanded_queries: query_set.all,
+        expanded_queries: display_expanded,
         approved,
         discarded,
         warnings,
@@ -358,79 +400,154 @@ mod tests {
     use super::*;
     use crate::models::SearchRequest;
 
-    #[tokio::test]
-    #[ignore = "live network smoke test"]
-    async fn live_smoke_matematica_para_programacao() {
+    async fn run_live_query(query: &str, language: LanguageFilter) -> SearchResponse {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(12))
             .build()
             .unwrap();
         let req = SearchRequest {
-            query: "matematica para programacao".into(),
+            query: query.into(),
             must_have: None,
             formats: vec![],
-            language: LanguageFilter::Both,
+            language,
             level: DifficultyLevel::Any,
         };
-        let expanded = expand_bilingual_query(&req.query, req.must_have.as_deref(), &client).await;
-        println!("EXPANDED: {:?}", expanded.search_queries);
-        println!("GROUPS: {:?}", expanded.concept_groups);
+        let parsed = parse_user_query(&req.query, req.level);
+        let effective_level = parsed.effective_level;
+        let core = parsed.core_subject.clone();
 
-        let qs = SearchQuerySet {
-            pt: expanded.pt_query.clone(),
-            en: expanded.en_query.clone(),
-            all: expanded.search_queries.clone(),
+        let needs_cross_lang = !parsed.is_universal_proper_noun()
+            && (req.language == LanguageFilter::Both
+                || (req.language == LanguageFilter::En && parsed.detected_language == "PT")
+                || (req.language == LanguageFilter::Pt && parsed.detected_language == "EN"));
+
+        let (qs, groups) = if needs_cross_lang {
+            let expanded = expand_bilingual_query(&core, None, &client).await;
+            let pt_core = expanded.pt_query.clone().unwrap_or_else(|| core.clone());
+            let en_core = expanded.en_query.clone().unwrap_or_else(|| core.clone());
+            let pt_q = match req.language {
+                LanguageFilter::En => None,
+                _ => Some(build_study_search_query(&pt_core, effective_level, true)),
+            };
+            let en_q = match req.language {
+                LanguageFilter::Pt => None,
+                _ => Some(build_study_search_query(&en_core, effective_level, false)),
+            };
+            let mut all = Vec::new();
+            if let Some(ref p) = pt_q {
+                all.push(p.clone());
+            }
+            if let Some(ref e) = en_q {
+                if !all.iter().any(|x| x.eq_ignore_ascii_case(e)) {
+                    all.push(e.clone());
+                }
+            }
+            (
+                SearchQuerySet {
+                    pt: pt_q,
+                    en: en_q,
+                    all,
+                    core_subject: en_core,
+                    domain: parsed.domain,
+                },
+                expanded.concept_groups,
+            )
+        } else {
+            let is_pt = req.language == LanguageFilter::Pt;
+            let q = build_study_search_query(&core, effective_level, is_pt);
+            let groups = build_concept_groups(&core, None, None);
+            let qs = if is_pt {
+                SearchQuerySet {
+                    pt: Some(q.clone()),
+                    en: None,
+                    all: vec![q],
+                    core_subject: core.clone(),
+                    domain: parsed.domain,
+                }
+            } else {
+                SearchQuerySet {
+                    pt: None,
+                    en: Some(q.clone()),
+                    all: vec![q],
+                    core_subject: core.clone(),
+                    domain: parsed.domain,
+                }
+            };
+            (qs, groups)
         };
-        let adapters = default_adapters(client);
-        let inspected = run_search_pipeline(&adapters, &qs, &req.formats, |ev| {
-            println!("[TELEMETRY] {}: {:?} - {}", ev.source_id, ev.status, ev.message);
-        })
-        .await;
 
+        println!(
+            "\n>>> QUERY: {:?} ({:?}) => {} | qs={:?} | groups={:?}",
+            query,
+            language,
+            parsed.summary_tag(),
+            qs.all,
+            groups
+        );
+        let adapters = default_adapters(client);
+        let inspected = run_search_pipeline(&adapters, &qs, &req.formats, |_| {}).await;
         let ctx = SearchScoringContext {
-            raw_query: &req.query,
+            raw_query: &core,
             requested_formats: &req.formats,
         };
         let mut approved = Vec::new();
         let mut discarded = Vec::new();
         for (cand, content) in inspected {
-            match score_candidate_with_context(
-                &cand,
-                &content,
-                &expanded.concept_groups,
-                req.language,
-                req.level,
-                &ctx,
-            ) {
+            match score_candidate_with_context(&cand, &content, &groups, req.language, effective_level, &ctx) {
                 ScoreOutcome::Approved(c) => approved.push(c),
                 ScoreOutcome::Discarded(d) => discarded.push(d),
             }
         }
         approved.sort_by(|a, b| b.score.cmp(&a.score));
-        println!("\n=== APPROVED ({}) ===", approved.len());
-        for (idx, c) in approved.iter().enumerate() {
+        let approved = diversify_ranked_cards(approved);
+
+        println!("=== APPROVED ({}) ===", approved.len());
+        for (idx, c) in approved.iter().take(8).enumerate() {
             println!(
-                "#{} [{}] ({:?} | {} | {}) {} — {}\n   delivers: {:?}\n   why: {:?}\n   warns: {:?}",
+                "#{} [{}] ({:?} | {} | {}) {} — {}",
                 idx + 1,
                 c.score,
                 c.format,
                 c.language,
                 c.source_label,
                 c.title,
-                c.url,
-                c.delivers,
-                c.why_passed,
-                c.warnings
+                c.url
             );
         }
-        println!("\n=== DISCARDED ({}) ===", discarded.len());
-        for d in &discarded {
-            println!("- [{}] ({:?} | {}) {} — {} ({})", d.score, d.format, d.source_label, d.title, d.reason, d.url);
+        println!("=== DISCARDED ({}) ===", discarded.len());
+        for d in discarded.iter().take(5) {
+            println!("- [{}] ({}) {} -> {}", d.score, d.source_label, d.title, d.reason);
         }
-        assert!(!approved.is_empty(), "expected non-empty approved results");
+
+        SearchResponse {
+            query: req.query,
+            expanded_queries: qs.all,
+            approved,
+            discarded,
+            warnings: vec![],
+            elapsed_ms: 0,
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "live network smoke test"]
+    async fn live_smoke_v2_three_real_queries() {
+        let r1 = run_live_query("python do zero", LanguageFilter::En).await;
+        assert!(!r1.approved.is_empty());
         assert!(
-            !approved.iter().any(|c| c.url.contains("wikipedia.org")),
-            "wikipedia must never appear in approved results"
+            !r1.approved.iter().any(|c| c.url.contains("exaloop/codon") || c.url.contains("mnemosyne")),
+            "software tools must NOT appear for 'python do zero'"
+        );
+
+        let r2 = run_live_query("matematica p/ programacao", LanguageFilter::Both).await;
+        assert!(!r2.approved.is_empty());
+        assert!(!r2.approved.iter().any(|c| c.url.contains("wikipedia.org")));
+
+        let r3 = run_live_query("financas pessoais do zero", LanguageFilter::Pt).await;
+        assert!(!r3.approved.is_empty());
+        assert!(
+            !r3.approved.iter().any(|c| c.url.contains("github.com") || c.url.contains("arxiv.org")),
+            "non-tech finance query must not return GitHub/arXiv"
         );
     }
 }

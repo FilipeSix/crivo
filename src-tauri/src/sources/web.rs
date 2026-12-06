@@ -43,6 +43,53 @@ pub fn build_github_query(query: &str) -> String {
     )
 }
 
+pub fn truncate_at_word_boundary(text: &str, max_chars: usize) -> String {
+    let trimmed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if trimmed.chars().count() <= max_chars {
+        return trimmed;
+    }
+    let slice: String = trimmed.chars().take(max_chars).collect();
+    if let Some(pos) = slice.rfind(' ') {
+        if pos >= max_chars / 2 {
+            return format!("{}...", slice[..pos].trim_end_matches(|c: char| !c.is_alphanumeric()));
+        }
+    }
+    format!("{}...", slice.trim_end())
+}
+
+pub fn is_educational_github_repo(full_name: &str, desc: &str, topics: &[String]) -> bool {
+    let combined = fold_accents(&format!("{} {} {}", full_name, desc, topics.join(" ")));
+    let edu_markers = [
+        "course", "curso", "tutorial", "tutorials", "learn", "learning", "aprender", "book",
+        "books", "livro", "livros", "awesome", "roadmap", "exercises", "exercicios", "curriculum",
+        "curriculo", "study", "estudo", "guide", "guia", "notes", "lectures", "30-days", "30 days",
+        "bootcamp", "challenge", "challenges", "from-scratch", "from scratch", "for-beginners",
+        "for beginners", "education", "teaching", "handbook", "cheatsheet", "cheat-sheet",
+        "build-your-own", "interview", "workbook", "lessons", "aulas", "bayesian-methods",
+        "for-hackers", "for-programmers", "para-iniciantes",
+    ];
+    let has_edu = edu_markers.iter().any(|m| combined.contains(m));
+    if !has_edu {
+        return false;
+    }
+
+    let pure_tool_markers = [
+        "compiler", "zero-overhead", "zero-cloud", "ai memory", "memory engine", "self-hosted",
+        "drop-in replacement", "sdk", "cli tool", "api server", "daemon", "sqlite-backed",
+        "web framework", "orm", "linter", "formatter", "bundler", "package manager",
+    ];
+    let looks_like_tool = pure_tool_markers.iter().any(|m| combined.contains(m));
+    if looks_like_tool {
+        // Only allow a repo mentioning tool terms if it is explicitly a course/book/awesome/from-scratch repo
+        let explicit_study = [
+            "course", "curso", "book", "livro", "awesome", "roadmap", "from-scratch",
+            "from scratch", "build-your-own", "30-days", "tutorial", "for-beginners",
+        ];
+        return explicit_study.iter().any(|m| combined.contains(m));
+    }
+    true
+}
+
 fn host_matches(host: &str, domain: &str) -> bool {
     host == domain || host.ends_with(&format!(".{}", domain))
 }
@@ -705,6 +752,19 @@ impl WebGuidesAdapter {
                 {
                     return None;
                 }
+                let topics: Vec<String> = r
+                    .get("topics")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(String::from)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !is_educational_github_repo(&full_name, &desc, &topics) {
+                    return None;
+                }
                 let stars = r.get("stargazers_count").and_then(Value::as_u64);
                 let year = r
                     .get("pushed_at")
@@ -717,6 +777,7 @@ impl WebGuidesAdapter {
                     || lower.contains("curriculum")
                     || lower.contains("bootcamp")
                     || lower.contains("roadmap")
+                    || lower.contains("30-days")
                 {
                     MaterialFormat::Course
                 } else {
@@ -727,11 +788,7 @@ impl WebGuidesAdapter {
                     title: if desc.trim().is_empty() {
                         full_name
                     } else {
-                        format!(
-                            "{} — {}",
-                            full_name,
-                            desc.chars().take(72).collect::<String>()
-                        )
+                        format!("{} — {}", full_name, truncate_at_word_boundary(&desc, 78))
                     },
                     source_id: "web".into(),
                     source_label: "GitHub".into(),
@@ -785,18 +842,41 @@ impl SourceAdapter for WebGuidesAdapter {
         };
 
         let same_lang = pt_q.eq_ignore_ascii_case(en_q);
+        let use_code_sources = queries.domain.uses_code_sources();
+        let gh_query = if queries.core_subject.trim().is_empty() {
+            en_q
+        } else {
+            en_q
+        };
 
         let (ddg_pt_res, ddg_en_res, gh_res, hn_res) = tokio::join!(
-            self.search_duckduckgo(pt_q, 4),
+            self.search_duckduckgo(pt_q, if use_code_sources { 4 } else { 6 }),
             async {
                 if same_lang {
-                    Ok(vec![])
+                    if !use_code_sources {
+                        let extra = format!("{} guia completo gratuito", pt_q);
+                        self.search_duckduckgo(&extra, 4).await
+                    } else {
+                        Ok(vec![])
+                    }
                 } else {
-                    self.search_duckduckgo(&en_ddg_q, 4).await
+                    self.search_duckduckgo(&en_ddg_q, if use_code_sources { 4 } else { 5 }).await
                 }
             },
-            self.search_github(en_q, 3),
-            self.search_hn_algolia(en_q, 3),
+            async {
+                if use_code_sources {
+                    self.search_github(gh_query, 3).await
+                } else {
+                    Ok(vec![])
+                }
+            },
+            async {
+                if use_code_sources {
+                    self.search_hn_algolia(en_q, 3).await
+                } else {
+                    Ok(vec![])
+                }
+            },
         );
 
         let mut output = AdapterSearchOutput::default();
@@ -1206,5 +1286,28 @@ Matrices, vectors, and transformations in computer graphics.
         assert!(!inspected.body_text.contains("badge.svg"));
         assert!(!inspected.body_text.contains("<br>"));
         assert_eq!(inspected.code_blocks, 1);
+    }
+
+    #[test]
+    fn test_truncate_at_word_boundary_and_github_educational_filter() {
+        let cut = truncate_at_word_boundary("One pure-Python memory engine", 15);
+        assert!(!cut.contains("Pyth..."), "cut mid-word: {}", cut);
+        assert!(cut.ends_with("..."));
+
+        assert!(!is_educational_github_repo(
+            "exaloop/codon",
+            "A high-performance, zero-overhead, extensible Python compiler",
+            &["compiler".into(), "llvm".into(), "python".into()]
+        ));
+        assert!(!is_educational_github_repo(
+            "mnemosyne-oss/mnemosyne",
+            "Zero-cloud AI memory that works everywhere. SQLite-backed.",
+            &["ai".into(), "memory".into(), "sqlite".into()]
+        ));
+        assert!(is_educational_github_repo(
+            "Asabeneh/30-Days-Of-Python",
+            "30 days of Python programming challenge is a step-by-step guide to learn Python",
+            &["python".into(), "tutorial".into(), "learning".into()]
+        ));
     }
 }

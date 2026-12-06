@@ -2,6 +2,7 @@ pub mod ai_bridge;
 pub mod commands;
 pub mod db;
 pub mod models;
+pub mod query;
 pub mod scoring;
 pub mod sources;
 pub mod text;

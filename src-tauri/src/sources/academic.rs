@@ -533,15 +533,35 @@ impl SourceAdapter for AcademicAdapter {
         queries: &SearchQuerySet,
         limit: usize,
     ) -> Result<AdapterSearchOutput, SourceError> {
-        let Some(primary) = queries.prefer_en() else {
+        let Some(raw_primary) = queries.prefer_en() else {
             return Ok(AdapterSearchOutput::default());
         };
+        let primary = if !queries.core_subject.trim().is_empty()
+            && queries.en.is_none()
+        {
+            queries.core_subject.as_str()
+        } else {
+            raw_primary
+        };
         let research_mode = is_research_query(primary);
+        let use_preprints = queries.domain.uses_academic_preprints();
 
         let (ol_res, arxiv_res, openalex_res) = tokio::join!(
-            self.search_open_library(primary, 4),
-            self.search_arxiv(primary, if research_mode { limit.min(4) } else { 3 }),
-            self.search_openalex(primary, if research_mode { limit.min(4) } else { 3 })
+            self.search_open_library(primary, if use_preprints { 4 } else { 6 }),
+            async {
+                if use_preprints {
+                    self.search_arxiv(primary, if research_mode { limit.min(4) } else { 3 }).await
+                } else {
+                    Ok(vec![])
+                }
+            },
+            async {
+                if use_preprints {
+                    self.search_openalex(primary, if research_mode { limit.min(4) } else { 3 }).await
+                } else {
+                    Ok(vec![])
+                }
+            }
         );
 
         let mut output = AdapterSearchOutput::default();

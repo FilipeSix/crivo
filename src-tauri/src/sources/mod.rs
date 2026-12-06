@@ -13,6 +13,7 @@ use thiserror::Error;
 use url::Url;
 
 use crate::models::{InspectedContent, MaterialFormat, RawCandidate, TelemetryEvent, TelemetryStatus};
+use crate::query::TopicDomain;
 
 #[derive(Debug, Error)]
 pub enum SourceError {
@@ -29,6 +30,8 @@ pub struct SearchQuerySet {
     pub pt: Option<String>,
     pub en: Option<String>,
     pub all: Vec<String>,
+    pub core_subject: String,
+    pub domain: TopicDomain,
 }
 
 impl SearchQuerySet {
@@ -37,6 +40,8 @@ impl SearchQuerySet {
             pt: queries.first().cloned(),
             en: queries.last().cloned(),
             all: queries.to_vec(),
+            core_subject: queries.first().cloned().unwrap_or_default(),
+            domain: TopicDomain::Programming,
         }
     }
 

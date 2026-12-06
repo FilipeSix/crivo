@@ -86,6 +86,129 @@ fn downranked_domain_penalty(host: &str) -> (u8, Option<&'static str>) {
     (0, None)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EducationalVerdict {
+    ProductTool(&'static str),
+    CommercialPage(&'static str),
+    StrongStudy,
+    Neutral,
+}
+
+fn classify_educational_fit(
+    candidate: &RawCandidate,
+    content: &InspectedContent,
+) -> EducationalVerdict {
+    let host = extract_host(&candidate.url);
+    let is_github = host_matches(&host, "github.com") || host_matches(&host, "raw.githubusercontent.com");
+    let head_sample: String = content.body_text.chars().take(1400).collect();
+    let title_snip = fold_accents(&format!("{} {}", candidate.title, candidate.snippet));
+    let combined = fold_accents(&format!(
+        "{} {} {}",
+        title_snip,
+        content.headings.join(" "),
+        head_sample
+    ));
+
+    let edu_signals = [
+        "course", "curso", "tutorial", "book", "livro", "books", "livros", "learn", "aprender",
+        "roadmap", "awesome", "exercises", "exercicios", "curriculum", "curriculo", "lessons",
+        "aulas", "chapter", "capitulo", "day 1", "from scratch", "zero to hero", "for beginners",
+        "para iniciantes", "step-by-step", "step by step", "passo a passo", "study", "estudo",
+        "handbook", "cheatsheet", "cheat sheet", "workbook", "lectures", "bootcamp", "challenge",
+        "challenges", "30 days", "teach yourself", "bayesian methods", "guide to", "guia de",
+    ];
+    let edu_hits_meta = edu_signals.iter().filter(|s| title_snip.contains(*s)).count();
+    let edu_hits_all = edu_signals.iter().filter(|s| combined.contains(*s)).count();
+
+    if is_github {
+        let tool_signals = [
+            "compiler", "runtime", "sdk", "cli tool", "command-line tool", "framework",
+            "memory engine", "ai memory", "self-hosted", "zero-overhead", "zero-cloud",
+            "drop-in replacement", "production-ready", "pip install", "cargo add", "npm install",
+            "brew install", "docker compose", "non-goals", "benchmarks", "api server", "daemon",
+            "sqlite-backed", "extensible", "high-performance", "microservice", "plugin",
+        ];
+        let tool_hits = tool_signals.iter().filter(|s| combined.contains(*s)).count();
+        let meta_tool_hits = tool_signals.iter().filter(|s| title_snip.contains(*s)).count();
+
+        if (tool_hits >= 2 && edu_hits_meta == 0 && edu_hits_all <= 1)
+            || (meta_tool_hits >= 1 && edu_hits_meta == 0 && candidate.format != MaterialFormat::Course)
+        {
+            return EducationalVerdict::ProductTool(
+                "Ferramenta/biblioteca de software, não um material de estudo",
+            );
+        }
+    }
+
+    let sales_signals = [
+        "start free trial", "book a demo", "enterprise plan", "request a demo", "pricing",
+        "compre agora", "adicionar ao carrinho", "frete gratis", "parcele em", "garantia de 7 dias",
+        "ultimas vagas",
+    ];
+    let sales_hits = sales_signals.iter().filter(|s| combined.contains(*s)).count();
+    if sales_hits >= 2 && edu_hits_meta == 0 {
+        return EducationalVerdict::CommercialPage(
+            "Página comercial ou de vendas, não um material de estudo",
+        );
+    }
+
+    if edu_hits_meta >= 1 || edu_hits_all >= 3 || candidate.format == MaterialFormat::Course {
+        EducationalVerdict::StrongStudy
+    } else {
+        EducationalVerdict::Neutral
+    }
+}
+
+pub fn diversify_ranked_cards(mut cards: Vec<MaterialCard>) -> Vec<MaterialCard> {
+    cards.sort_by(|a, b| b.score.cmp(&a.score));
+    if cards.len() <= 2 {
+        return cards;
+    }
+
+    let mut remaining = cards;
+    let mut ordered: Vec<MaterialCard> = Vec::with_capacity(remaining.len());
+
+    while !remaining.is_empty() {
+        let top_score = remaining[0].score;
+        let last_two_same_src = ordered.len() >= 2
+            && ordered[ordered.len() - 1].source_label == ordered[ordered.len() - 2].source_label;
+        let blocked_src = if last_two_same_src {
+            Some(ordered[ordered.len() - 1].source_label.as_str())
+        } else {
+            None
+        };
+        let last_author = ordered
+            .last()
+            .and_then(|c| c.author_or_channel.as_deref());
+
+        let pick_idx = if let Some(b_src) = blocked_src {
+            remaining
+                .iter()
+                .position(|c| c.source_label != b_src && top_score.saturating_sub(c.score) <= 10)
+                .unwrap_or(0)
+        } else if let Some(prev_auth) = last_author {
+            // Avoid back-to-back items from the exact same author/channel when a close peer exists
+            if remaining[0].author_or_channel.as_deref() == Some(prev_auth) {
+                remaining
+                    .iter()
+                    .position(|c| {
+                        c.author_or_channel.as_deref() != Some(prev_auth)
+                            && top_score.saturating_sub(c.score) <= 5
+                    })
+                    .unwrap_or(0)
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+
+        ordered.push(remaining.remove(pick_idx));
+    }
+
+    ordered
+}
+
 pub(crate) fn trusted_domain_bonus(url_str: &str) -> (u8, Option<&'static str>) {
     let host = extract_host(url_str);
     if downranked_domain_penalty(&host).0 > 0 {
@@ -609,8 +732,9 @@ fn build_crisp_delivers(
                 .unwrap_or("")
         };
         let clean_sum = clean_display_line(candidate_summary, 90);
+        let prefix: String = clean_sum.chars().take(24).collect();
         if !clean_sum.is_empty()
-            && !delivers.iter().any(|d| d.contains(&clean_sum[..clean_sum.len().min(24)]))
+            && !delivers.iter().any(|d| d.contains(&prefix))
         {
             delivers.push(clean_sum);
         }
@@ -672,6 +796,23 @@ pub fn score_candidate_with_context(
     ctx: &SearchScoringContext<'_>,
 ) -> ScoreOutcome {
     let research_intent = is_academic_research_intent(ctx.raw_query, ctx.requested_formats, level);
+
+    // Anti-product / anti-tool educational gate
+    let edu_verdict = classify_educational_fit(candidate, content);
+    match edu_verdict {
+        EducationalVerdict::ProductTool(reason) | EducationalVerdict::CommercialPage(reason) => {
+            return ScoreOutcome::Discarded(DiscardedMaterial {
+                url: candidate.url.clone(),
+                title: candidate.title.clone(),
+                format: candidate.format,
+                source_label: candidate.source_label.clone(),
+                score: 28,
+                reason: reason.to_string(),
+            });
+        }
+        _ => {}
+    }
+
     let combined_for_match = format!("{}\n{}\n{}", candidate.title, content.headings.join("\n"), content.body_text);
     let (matched, missing, excerpts) = find_evidence_excerpts_grouped(&combined_for_match, groups, 4);
     let (coverage_score, matched_groups) =
@@ -698,6 +839,19 @@ pub fn score_candidate_with_context(
         + (fit_score as f32 * 0.15))
         .round()
         .clamp(0.0, 100.0) as u8;
+
+    if edu_verdict == EducationalVerdict::StrongStudy {
+        total = total.saturating_add(3).min(98);
+    }
+
+    // Calibrate GitHub guide repos so stars alone don't beat full structured courses (92-96)
+    let host_for_cap = extract_host(&candidate.url);
+    if (host_matches(&host_for_cap, "github.com")
+        || host_matches(&host_for_cap, "raw.githubusercontent.com"))
+        && candidate.format == MaterialFormat::Guide
+    {
+        total = total.min(90);
+    }
 
     let multi_concept_fail =
         groups.len() >= 2 && (matched_groups <= 1 || matched_groups * 2 <= groups.len());
@@ -1293,5 +1447,143 @@ mod tests {
         };
 
         assert!(pdf_score > practical_score, "PDF/research mode ({}) should score arXiv higher than practical beginner mode ({})", pdf_score, practical_score);
+    }
+
+    #[test]
+    fn test_anti_product_classifier_discards_software_tools_and_keeps_courses() {
+        let groups = vec![vec!["python".to_string()]];
+
+        let codon = RawCandidate {
+            url: "https://github.com/exaloop/codon".into(),
+            title: "exaloop/codon — A high-performance, zero-overhead, extensible Python compiler".into(),
+            source_id: "web".into(),
+            source_label: "GitHub".into(),
+            format: MaterialFormat::Guide,
+            author_or_channel: Some("exaloop".into()),
+            published_year: Some(2026),
+            language_hint: Some("EN".into()),
+            snippet: "A high-performance, zero-overhead, extensible Python compiler".into(),
+            duration_minutes: Some(5),
+            pages_estimate: None,
+            engagement_signal: Some(15000),
+            is_free: true,
+            extra_url: None,
+        };
+        let codon_content = InspectedContent {
+            body_text: "Codon is a high-performance Python compiler. Install via brew or curl. Benchmarks show 100x speedup. CLI usage and SDK integration. ".repeat(10),
+            headings: vec!["What is Codon?".into(), "Installation".into(), "Benchmarks".into(), "Non-goals".into()],
+            code_blocks: 4,
+            has_transcript: false,
+            detected_language: "EN".into(),
+            estimated_minutes: Some(5),
+            extraction_warnings: vec![],
+        };
+
+        match score_candidate_grouped(
+            &codon,
+            &codon_content,
+            &groups,
+            LanguageFilter::En,
+            DifficultyLevel::Beginner,
+        ) {
+            ScoreOutcome::Discarded(d) => {
+                assert!(
+                    d.reason.to_lowercase().contains("ferramenta")
+                        || d.reason.to_lowercase().contains("produto"),
+                    "unexpected discard reason: {}",
+                    d.reason
+                );
+            }
+            ScoreOutcome::Approved(c) => {
+                panic!("software compiler repo should be discarded, got Approved ({})", c.score)
+            }
+        }
+
+        let edu_repo = RawCandidate {
+            url: "https://github.com/Asabeneh/30-Days-Of-Python".into(),
+            title: "Asabeneh/30-Days-Of-Python — 30 days of Python programming challenge step-by-step guide".into(),
+            source_id: "web".into(),
+            source_label: "GitHub".into(),
+            format: MaterialFormat::Course,
+            author_or_channel: Some("Asabeneh".into()),
+            published_year: Some(2026),
+            language_hint: Some("EN".into()),
+            snippet: "30 days of Python programming challenge is a step-by-step guide to learn Python for beginners.".into(),
+            duration_minutes: Some(120),
+            pages_estimate: None,
+            engagement_signal: Some(45000),
+            is_free: true,
+            extra_url: None,
+        };
+        let edu_content = InspectedContent {
+            body_text: "Welcome to 30 Days of Python! In this beginner course and tutorial you will learn Python variables, loops, functions, and exercises step by step. ".repeat(10),
+            headings: vec!["Day 1 - Introduction".into(), "Day 2 - Variables".into(), "Exercises".into()],
+            code_blocks: 4,
+            has_transcript: false,
+            detected_language: "EN".into(),
+            estimated_minutes: Some(60),
+            extraction_warnings: vec![],
+        };
+        match score_candidate_grouped(
+            &edu_repo,
+            &edu_content,
+            &groups,
+            LanguageFilter::En,
+            DifficultyLevel::Beginner,
+        ) {
+            ScoreOutcome::Approved(card) => assert!(card.score >= 75),
+            ScoreOutcome::Discarded(d) => panic!("educational repo should pass: {}", d.reason),
+        }
+    }
+
+    #[test]
+    fn test_diversify_ranked_cards_prevents_single_source_monopoly() {
+        let make = |id: &str, src: &str, score: u8| MaterialCard {
+            id: id.into(),
+            url: format!("https://example.com/{}", id),
+            title: format!("Title {}", id),
+            format: MaterialFormat::Guide,
+            language: "EN".into(),
+            source_label: src.into(),
+            author_or_channel: Some(src.into()),
+            published_year: Some(2026),
+            estimated_label: "10 min".into(),
+            is_free: true,
+            score,
+            breakdown: ScoreBreakdown {
+                coverage: Some(90),
+                density: 85,
+                trust: 85,
+                study_fit: 85,
+                queryless_mode: false,
+            },
+            delivers: vec![],
+            warnings: vec![],
+            why_passed: vec![],
+            excerpts: vec![],
+            extracted_text_preview: String::new(),
+        };
+        let cards = vec![
+            make("g1", "GitHub", 90),
+            make("g2", "GitHub", 89),
+            make("g3", "GitHub", 88),
+            make("y1", "YouTube Curso", 88),
+            make("f1", "freeCodeCamp", 86),
+        ];
+        let diversified = diversify_ranked_cards(cards);
+        let top3_sources: Vec<&str> = diversified.iter().take(3).map(|c| c.source_label.as_str()).collect();
+        assert!(
+            top3_sources.iter().filter(|&&s| s == "GitHub").count() <= 2,
+            "GitHub monopolized top 3: {:?}",
+            top3_sources
+        );
+    }
+
+    #[test]
+    fn test_crisp_delivers_handles_utf8_accents_at_byte_24_without_panicking() {
+        // Byte 23..25 is 'ã' — must never panic on char boundary!
+        let snippet = "Educação financeira e gestão de orçamento pessoal do zero para iniciantes.";
+        let delivers = build_crisp_delivers(&["financas".into()], &[], snippet, snippet);
+        assert!(!delivers.is_empty());
     }
 }
