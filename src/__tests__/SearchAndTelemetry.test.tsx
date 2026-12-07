@@ -157,16 +157,85 @@ describe("SearchBar & TelemetryConsole", () => {
     expect(screen.getByText(/3 vídeos validados/i)).toBeInTheDocument();
   });
 
-  it("renders non-interactive ambient/harpy canvas behind UI and initializes fluid HarpyEngine", () => {
-    render(<AmbientCanvas hasResults={false} />);
+  it("renders non-interactive ambient/harpy canvas behind UI and transitions Harpy rift lifecycle on search", () => {
+    render(<AmbientCanvas hasResults={false} searching={false} searchQuery="" telemetryEvents={[]} />);
     const canvas = screen.getByTestId("ambient-canvas");
     expect(canvas).toHaveAttribute("aria-hidden", "true");
     expect(canvas.className).toContain("pointer-events-none");
     expect(canvas.className).toContain("z-0");
 
     const engine = new HarpyEngine();
-    expect(typeof engine.draw).toBe("function");
-    expect(typeof engine.notifyKeyDown).toBe("function");
+    const mockCtx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      closePath: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      clip: vi.fn(),
+      arc: vi.fn(),
+      fillText: vi.fn(),
+      measureText: () => ({ width: 6.5 }),
+    } as unknown as CanvasRenderingContext2D;
+
+    // Stays calm idle before searching
+    engine.draw(mockCtx, 1280, 720, 1000, 16, {
+      hasResults: false,
+      searching: false,
+      searchQuery: "",
+      telemetryEvents: [],
+      reducedMotion: false,
+    });
+    expect(engine.getPhase()).toBe("idle");
+
+    // Pressing Enter (searching=true) triggers predatory strike
+    engine.draw(mockCtx, 1280, 720, 2000, 16, {
+      hasResults: false,
+      searching: true,
+      searchQuery: "rust async",
+      telemetryEvents: [],
+      reducedMotion: false,
+    });
+    expect(engine.getPhase()).toBe("strike");
+
+    // After strike completes (>670ms), space-time rift opens and leaks search info
+    engine.draw(mockCtx, 1280, 720, 2800, 16, {
+      hasResults: false,
+      searching: true,
+      searchQuery: "rust async",
+      telemetryEvents: [
+        {
+          sourceId: "github",
+          status: "parse",
+          message: "lendo readme",
+          progress: 50,
+          timestampMs: 2700,
+        },
+      ],
+      reducedMotion: false,
+    });
+    expect(engine.getPhase()).toBe("rift_open");
+
+    // Once search finishes & min open time passes, rift closes smoothly and returns to idle
+    engine.draw(mockCtx, 1280, 720, 4000, 16, {
+      hasResults: true,
+      searching: false,
+      searchQuery: "rust async",
+      telemetryEvents: [],
+      reducedMotion: false,
+    });
+    expect(engine.getPhase()).toBe("rift_closing");
+
+    engine.draw(mockCtx, 1280, 720, 4800, 16, {
+      hasResults: true,
+      searching: false,
+      searchQuery: "rust async",
+      telemetryEvents: [],
+      reducedMotion: false,
+    });
+    expect(engine.getPhase()).toBe("idle");
   });
 
   it("renders labeled filters and triggers numbered suggestion on key 1/2/3 when hero input is empty", async () => {

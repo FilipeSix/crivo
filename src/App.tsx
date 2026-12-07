@@ -285,7 +285,12 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex bg-[var(--bg)] text-[var(--fg)] relative">
-      <AmbientCanvas hasResults={hasResultsOnScreen} />
+      <AmbientCanvas
+        hasResults={hasResultsOnScreen}
+        searching={loading}
+        searchQuery={lastGoal}
+        telemetryEvents={events}
+      />
 
       <Sidebar
         activeView={activeView}

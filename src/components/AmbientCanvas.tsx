@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { HarpyEngine } from "../lib/harpyEngine";
+import type { TelemetryEvent } from "../types/crivo";
 
 interface AmbientParticle {
   x: number;
@@ -23,7 +24,13 @@ interface GridSpark {
 export interface AmbientCanvasProps {
   /** Dim ambient layer to ~0.06 when search results are displayed */
   hasResults: boolean;
-  /** Optional hook called every 30fps frame after ambient layer draws (used by Harpy in Etapas 3-4) */
+  /** True while a real search / URL inspection is in progress (triggers Harpy strike & space-time rift) */
+  searching?: boolean;
+  /** Current search query so the space-time rift leaks real query terms */
+  searchQuery?: string;
+  /** Live telemetry events from Rust workers leaking through the rift */
+  telemetryEvents?: TelemetryEvent[];
+  /** Optional hook called every frame after ambient layer draws */
   onFrameDraw?: (
     ctx: CanvasRenderingContext2D,
     width: number,
@@ -122,14 +129,23 @@ function createParticles(width: number, height: number): AmbientParticle[] {
  */
 export function AmbientCanvas({
   hasResults,
+  searching = false,
+  searchQuery = "",
+  telemetryEvents = [],
   onFrameDraw,
 }: AmbientCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const hasResultsRef = useRef(hasResults);
+  const searchingRef = useRef(searching);
+  const searchQueryRef = useRef(searchQuery);
+  const telemetryEventsRef = useRef(telemetryEvents);
   const onFrameDrawRef = useRef(onFrameDraw);
   const redrawStaticRef = useRef<(() => void) | null>(null);
 
   hasResultsRef.current = hasResults;
+  searchingRef.current = searching;
+  searchQueryRef.current = searchQuery;
+  telemetryEventsRef.current = telemetryEvents;
   onFrameDrawRef.current = onFrameDraw;
 
   useEffect(() => {
@@ -278,17 +294,15 @@ export function AmbientCanvas({
         }
       }
 
-      // Draw living Harpy sentinel & background talon-tear rifts on the same 60fps canvas
-      harpy.draw(
-        context,
-        width,
-        height,
-        now,
-        dt,
-        hasResultsRef.current,
+      // Draw calm Harpy sentinel & search-triggered space-time rift on the same 60fps canvas
+      harpy.draw(context, width, height, now, dt, {
+        hasResults: hasResultsRef.current,
+        searching: searchingRef.current,
+        searchQuery: searchQueryRef.current,
+        telemetryEvents: telemetryEventsRef.current,
         reducedMotion,
-        particles
-      );
+        ambientParticles: particles,
+      });
 
       // Optional external draw hook
       if (onFrameDrawRef.current) {
