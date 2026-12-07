@@ -4,6 +4,8 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type {
   AiPromptBundle,
+  BatchInspectRequest,
+  BatchInspectResponse,
   CollectionSummary,
   DifficultyLevel,
   LanguageFilter,
@@ -37,6 +39,12 @@ export async function inspectUrl(
   });
 }
 
+export async function inspectBatch(
+  request: BatchInspectRequest
+): Promise<BatchInspectResponse> {
+  return invoke<BatchInspectResponse>("inspect_batch", { request });
+}
+
 export async function listShelf(
   collection: string | null = null,
   status: ShelfStatus | null = null,
@@ -54,6 +62,13 @@ export async function saveToShelf(
   collection: string
 ): Promise<ShelfItem> {
   return invoke<ShelfItem>("save_to_shelf", { card, collection });
+}
+
+export async function saveBatchToShelf(
+  cards: MaterialCard[],
+  collection: string
+): Promise<ShelfItem[]> {
+  return invoke<ShelfItem[]>("save_batch_to_shelf", { cards, collection });
 }
 
 export async function updateShelfItem(

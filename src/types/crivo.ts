@@ -97,3 +97,35 @@ export interface AiPromptBundle {
   itemCount: number;
   truncated: boolean;
 }
+
+export interface BatchInspectRequest {
+  rawInput: string;
+  mustHave: string | null;
+  language: LanguageFilter;
+  level: DifficultyLevel;
+  minScore: number;
+  skipAlreadySaved: boolean;
+  autoSaveCollection: string | null;
+}
+
+export interface BatchInspectResponse {
+  response: SearchResponse;
+  totalExtracted: number;
+  skippedDuplicates: number;
+  skippedAlreadySaved: number;
+  truncatedCount: number;
+  autoSavedCount: number;
+  autoSaveCollection: string | null;
+}
+
+export interface BatchSummaryMeta {
+  totalExtracted: number;
+  inspectedCount: number;
+  skippedDuplicates: number;
+  skippedAlreadySaved: number;
+  truncatedCount: number;
+  minScore: number;
+  autoSavedCount: number;
+  autoSaveCollection: string | null;
+  suggestedCollection: string;
+}
