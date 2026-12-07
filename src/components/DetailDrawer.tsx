@@ -131,7 +131,7 @@ export function DetailDrawer({
     >
       <div className="animate-drawer-in w-full max-w-2xl h-full bg-[var(--bg)] border-l border-[var(--line)] flex flex-col">
         {/* Drawer Header */}
-        <div className="flex items-center justify-between px-5 py-3 border-b border-[var(--line)] bg-[var(--bg-raised)] text-[12px]">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--line)] bg-[var(--bg-raised)] text-[13px]">
           <span className="font-bold text-[var(--fg)]">
             {isCompareMode
               ? `~/comparativo (${targetCards.length} materiais)`
@@ -147,22 +147,22 @@ export function DetailDrawer({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <div className="flex-1 overflow-y-auto p-5 space-y-5 text-[13px]">
           {isCompareMode ? (
             <div className="space-y-3">
-              <p className="text-[12px] text-[var(--dim)]">
+              <p className="text-[13px] text-[var(--dim)]">
                 materiais selecionados para comparação lado a lado:
               </p>
               {targetCards.map((c, idx) => (
                 <div
                   key={c.id}
-                  className="p-3 bg-[var(--bg-raised)] border border-[var(--line)] flex items-center justify-between gap-4"
+                  className="p-3.5 bg-[var(--bg-raised)] border border-[var(--line)] flex items-center justify-between gap-4"
                 >
                   <div className="min-w-0 space-y-1">
-                    <div className="text-[13px] font-bold text-[var(--fg)]">
+                    <div className="text-[14px] font-bold text-[var(--fg)]">
                       #{idx + 1} · {c.title}
                     </div>
-                    <div className="text-[12px] text-[var(--dim)]">
+                    <div className="text-[13px] text-[var(--dim)]">
                       {c.sourceLabel} · {c.language} · {c.estimatedLabel}
                     </div>
                   </div>
@@ -176,10 +176,10 @@ export function DetailDrawer({
                 {/* Title & External Link */}
                 <div className="flex items-start justify-between gap-4">
                   <div className="min-w-0 space-y-2">
-                    <h2 className="text-[14px] font-bold text-[var(--fg)] leading-snug">
+                    <h2 className="text-[16px] font-bold text-[var(--fg)] leading-snug">
                       {card.title}
                     </h2>
-                    <div className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--dim)]">
+                    <div className="flex flex-wrap items-center gap-2 text-[13px] text-[var(--dim)]">
                       <span>{card.sourceLabel}</span>
                       {card.authorOrChannel && (
                         <span>· {card.authorOrChannel}</span>
@@ -192,12 +192,12 @@ export function DetailDrawer({
                       <button
                         type="button"
                         onClick={() => onOpenExternal(card.url)}
-                        className="px-2.5 py-1 text-[12px] font-bold border border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--bg)] cursor-pointer transition-colors"
+                        className="px-2.5 py-1 text-[13px] font-bold border border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--bg)] cursor-pointer transition-colors"
                       >
                         [abrir material original ↗]
                       </button>
                       {shelfItem && (
-                        <span className="text-[12px] text-[var(--accent)]">
+                        <span className="text-[13px] text-[var(--accent)]">
                           em #{shelfItem.collection}
                         </span>
                       )}
@@ -208,7 +208,7 @@ export function DetailDrawer({
 
                 {/* Detailed 4-Criterion Breakdown */}
                 <section className="p-4 bg-[var(--bg-raised)] border border-[var(--line)] space-y-2.5">
-                  <div className="flex items-center justify-between text-[12px]">
+                  <div className="flex items-center justify-between text-[13px]">
                     <span className="text-[var(--dim)]">critérios do crivo</span>
                     <span className="font-bold text-[var(--accent)] tabular-nums">
                       {card.score}/100
@@ -216,30 +216,30 @@ export function DetailDrawer({
                   </div>
                   <div className="space-y-2">
                     {card.breakdown.coverage !== null ? (
-                      <div className="flex justify-between items-center gap-3 text-[12px]">
+                      <div className="flex justify-between items-center gap-3 text-[13px]">
                         <span className="text-[var(--fg)]">
                           cobertura real (40%)
                         </span>
                         <AsciiBar value={card.breakdown.coverage} blocks={10} />
                       </div>
                     ) : (
-                      <div className="text-[12px] text-[var(--dim)]">
+                      <div className="text-[13px] text-[var(--dim)]">
                         modo link direto sem foco (densidade 45% · confiança 35% · adequação 20%)
                       </div>
                     )}
-                    <div className="flex justify-between items-center gap-3 text-[12px]">
+                    <div className="flex justify-between items-center gap-3 text-[13px]">
                       <span className="text-[var(--fg)]">
                         densidade &amp; estrutura
                       </span>
                       <AsciiBar value={card.breakdown.density} blocks={10} />
                     </div>
-                    <div className="flex justify-between items-center gap-3 text-[12px]">
+                    <div className="flex justify-between items-center gap-3 text-[13px]">
                       <span className="text-[var(--fg)]">
                         confiança &amp; atualidade
                       </span>
                       <AsciiBar value={card.breakdown.trust} blocks={10} />
                     </div>
-                    <div className="flex justify-between items-center gap-3 text-[12px]">
+                    <div className="flex justify-between items-center gap-3 text-[13px]">
                       <span className="text-[var(--fg)]">
                         adequação ao estudo
                       </span>

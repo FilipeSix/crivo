@@ -190,60 +190,101 @@ export function RadarView({
     <div
       className={
         isIdleHero
-          ? "max-w-3xl mx-auto pt-12 md:pt-16 pb-16 space-y-5"
-          : "pt-8 space-y-3.5 pb-20"
+          ? "min-h-[calc(100vh-48px)] max-w-[880px] mx-auto w-full flex flex-col justify-center -mt-[5vh] py-10 space-y-6"
+          : "animate-header-settle pt-6 space-y-4 pb-20"
       }
     >
       {isIdleHero && (
-        <header className="space-y-1">
-          <h1 className="text-[14px] font-bold text-[var(--fg)]">
+        <header className="space-y-2">
+          <h1
+            style={{ "--hero-i": 0 } as CSSProperties}
+            className="animate-hero-item text-[24px] font-bold text-[var(--fg)] leading-tight tracking-tight"
+          >
             encontre material que realmente ensina.
           </h1>
-          <p className="text-[12px] text-[var(--dim)]">
-            curadoria de estudos · local &amp; gratuita
+          <p
+            style={{ "--hero-i": 1 } as CSSProperties}
+            className="animate-hero-item text-[14px] text-[var(--dim)] leading-relaxed"
+          >
+            digite um tema. o crivo descarta o que não presta e mostra só o que vale estudar.
           </p>
         </header>
       )}
 
-      <SearchBar
-        loading={loading}
-        inputRef={searchInputRef}
-        onSearch={(req) => {
-          setSelectedCompare([]);
-          setShowDiscarded(false);
-          setSelectedIndex(0);
-          onSearch(req);
-        }}
-        onInspectUrl={(url, mh, lang, lvl) => {
-          setSelectedCompare([]);
-          setShowDiscarded(false);
-          setSelectedIndex(0);
-          onInspectUrl(url, mh, lang, lvl);
-        }}
-      />
+      <div
+        style={isIdleHero ? ({ "--hero-i": 2 } as CSSProperties) : undefined}
+        className={isIdleHero ? "animate-hero-item" : ""}
+      >
+        <SearchBar
+          loading={loading}
+          hero={isIdleHero}
+          suggestions={SAMPLE_TOPICS}
+          inputRef={searchInputRef}
+          onSearch={(req) => {
+            setSelectedCompare([]);
+            setShowDiscarded(false);
+            setSelectedIndex(0);
+            onSearch(req);
+          }}
+          onInspectUrl={(url, mh, lang, lvl) => {
+            setSelectedCompare([]);
+            setShowDiscarded(false);
+            setSelectedIndex(0);
+            onInspectUrl(url, mh, lang, lvl);
+          }}
+        />
+      </div>
 
       {isIdleHero && (
-        <div className="flex flex-wrap items-center gap-2 text-[12px]">
-          <span className="text-[var(--dim)]">experimente:</span>
-          {SAMPLE_TOPICS.map((topic) => (
-            <button
-              key={topic}
-              type="button"
-              onClick={() =>
-                onSearch({
-                  query: topic,
-                  mustHave: null,
-                  formats: [],
-                  language: "both",
-                  level: "any",
-                })
-              }
-              className="tui-action-dim border border-[var(--line)] px-2 py-0.5"
-            >
-              ❯ {topic}
-            </button>
-          ))}
-        </div>
+        <section
+          aria-label="Sugestões de busca"
+          style={{ "--hero-i": 3 } as CSSProperties}
+          className="animate-hero-item space-y-1.5 text-[14px]"
+        >
+          <div className="text-[13px] text-[var(--dim)]">tente:</div>
+          <div className="space-y-0.5">
+            {SAMPLE_TOPICS.map((topic, idx) => (
+              <button
+                key={topic}
+                type="button"
+                onClick={() =>
+                  onSearch({
+                    query: topic,
+                    mustHave: null,
+                    formats: [],
+                    language: "both",
+                    level: "any",
+                  })
+                }
+                className="suggest-row w-full flex items-center gap-2.5 px-2.5 py-1.5 text-left text-[var(--fg)] hover:bg-[var(--bg-raised)] focus-visible:bg-[var(--bg-raised)] focus-visible:outline-none transition-colors cursor-pointer"
+              >
+                <span className="text-[var(--accent)] font-bold tabular-nums shrink-0">
+                  {idx + 1}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="suggest-arrow text-[var(--dim)] shrink-0"
+                >
+                  ▸
+                </span>
+                <span>{topic}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {isIdleHero && (
+        <p
+          style={{ "--hero-i": 4 } as CSSProperties}
+          className="animate-hero-item pt-2 text-center text-[13px] text-[var(--dim)]"
+        >
+          <span className="text-[var(--accent)]">1</span> digite um tema
+          {"  "}→{"  "}
+          <span className="text-[var(--accent)]">2</span> o crivo busca e filtra
+          {"  "}→{"  "}
+          <span className="text-[var(--accent)]">3</span> você estuda só o que ensina
+        </p>
       )}
 
       <TelemetryConsole
@@ -275,17 +316,23 @@ export function RadarView({
       )}
 
       {response && (
-        <div className="space-y-3.5">
+        <div className="space-y-4">
+          {scanRunId === 1 && response.discarded.length > 0 && (
+            <div className="text-[13px] text-[var(--dim)]">
+              descartados: sem conteúdo suficiente, spam, duplicados
+            </div>
+          )}
+
           {response.expandedQueries.length > 0 && (
-            <div className="text-[12px] text-[var(--dim)] truncate">
+            <div className="text-[13px] text-[var(--dim)] truncate">
               {response.expandedQueries.join(" · ")}
             </div>
           )}
 
           {approved.length === 0 ? (
             <BoxFrame title="resultados" raised>
-              <div className="py-4 text-center text-[12px] text-[var(--dim)] space-y-1">
-                <div className="text-[var(--warn)] font-bold">
+              <div className="py-5 text-center text-[13px] text-[var(--dim)] space-y-1.5">
+                <div className="text-[var(--warn)] font-bold text-[14px]">
                   nenhum material passou no crivo
                 </div>
                 <p>
@@ -300,7 +347,7 @@ export function RadarView({
                 title={`resultados (${approved.length})`}
                 typewriterTitle
                 right={
-                  <span className="text-[11px] text-[var(--dim)]">
+                  <span className="text-[13px] text-[var(--dim)]">
                     j/k navegar · espaço comparar · x raio-x
                   </span>
                 }
@@ -308,7 +355,7 @@ export function RadarView({
                 <div
                   role="listbox"
                   aria-label="Resultados filtrados"
-                  className="relative overflow-hidden divide-y divide-[var(--line)]/50 -mx-3.5 -my-1"
+                  className="relative overflow-hidden divide-y divide-[var(--line)]/50 -mx-4 -my-1"
                 >
                   {/* One-shot horizontal scanline sweep when search completes */}
                   {scanRunId > 0 && (
@@ -324,7 +371,7 @@ export function RadarView({
                     <span
                       aria-hidden="true"
                       style={{ transform: `translateY(${railOffsetY}px)` }}
-                      className="selection-rail-indicator pointer-events-none absolute left-3 top-0 z-10 text-[13px] leading-[20px] font-bold text-[var(--accent)]"
+                      className="selection-rail-indicator pointer-events-none absolute left-3 top-0 z-10 text-[14px] leading-[22px] font-bold text-[var(--accent)]"
                     >
                       ▌
                     </span>
@@ -349,7 +396,7 @@ export function RadarView({
                         style={rowStyle}
                         onClick={() => setSelectedIndex(index)}
                         onDoubleClick={() => onOpenCard(card)}
-                        className={`animate-row-enter grid grid-cols-[12px_28px_26px_84px_46px_54px_24px_1fr] items-center gap-2 px-3 py-1.5 text-[13px] cursor-pointer transition-colors ${
+                        className={`animate-row-enter grid grid-cols-[14px_32px_28px_90px_50px_60px_28px_1fr] items-center gap-2 px-3 py-2 text-[14px] cursor-pointer transition-colors ${
                           isSelected
                             ? "bg-[var(--bg-raised)]"
                             : "hover:bg-[var(--bg-raised)]/60"
@@ -369,7 +416,7 @@ export function RadarView({
                             e.stopPropagation();
                             handleToggleCompare(card);
                           }}
-                          className={`text-left text-[12px] cursor-pointer disabled:opacity-35 ${
+                          className={`text-left text-[13px] cursor-pointer disabled:opacity-35 ${
                             isCmp
                               ? "text-[var(--accent)] font-bold"
                               : "text-[var(--dim)] hover:text-[var(--fg)]"
@@ -391,15 +438,15 @@ export function RadarView({
                           delayMs={staggerIdx * 28 + 60}
                         />
 
-                        <span className="text-[12px] text-[var(--dim)]">
+                        <span className="text-[13px] text-[var(--dim)]">
                           {formatShort(card.format)}
                         </span>
 
-                        <span className="text-[12px] text-[var(--dim)] text-right tabular-nums">
+                        <span className="text-[13px] text-[var(--dim)] text-right tabular-nums">
                           {compactDuration(card.estimatedLabel)}
                         </span>
 
-                        <span className="text-[12px] text-[var(--dim)]">
+                        <span className="text-[13px] text-[var(--dim)]">
                           {card.language}
                         </span>
 
@@ -433,14 +480,14 @@ export function RadarView({
                   raised
                   active
                   right={
-                    <span className="text-[12px] text-[var(--dim)] tabular-nums">
+                    <span className="text-[13px] text-[var(--dim)] tabular-nums">
                       {safeIndex + 1}/{approved.length}
                     </span>
                   }
                 >
-                  <div className="space-y-2.5 text-[12px]">
+                  <div className="space-y-3 text-[13px]">
                     <div className="space-y-1">
-                      <div className="text-[13px] font-bold text-[var(--fg)] leading-snug">
+                      <div className="text-[15px] font-bold text-[var(--fg)] leading-snug">
                         {selectedCard.title}
                       </div>
                       <div className="text-[var(--dim)] flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -460,7 +507,7 @@ export function RadarView({
                     </div>
 
                     {selectedCard.delivers.length > 0 && (
-                      <div className="space-y-1 text-[var(--fg)]">
+                      <div className="space-y-1 text-[var(--fg)] text-[14px]">
                         {selectedCard.delivers.slice(0, 2).map((line, i) => (
                           <div key={i} className="leading-relaxed">
                             {line}
@@ -477,8 +524,8 @@ export function RadarView({
                       </div>
                     )}
 
-                    <div className="pt-2 border-t border-[var(--line)] flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-3">
+                    <div className="pt-2.5 border-t border-[var(--line)] flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-3 text-[13px]">
                         <button
                           type="button"
                           onClick={() =>
@@ -514,7 +561,7 @@ export function RadarView({
                         </button>
                       </div>
 
-                      <span className="text-[11px] text-[var(--dim)]">
+                      <span className="text-[13px] text-[var(--dim)]">
                         s estante · x raio-x · espaço comparar
                       </span>
                     </div>
@@ -532,7 +579,7 @@ export function RadarView({
                 <button
                   type="button"
                   onClick={() => setShowDiscarded((s) => !s)}
-                  className="tui-action-dim text-[12px]"
+                  className="tui-action-dim text-[13px]"
                 >
                   {showDiscarded
                     ? "▾ ocultar"
@@ -545,7 +592,7 @@ export function RadarView({
                   {response.discarded.map((d, i) => (
                     <div
                       key={`${d.url}-${i}`}
-                      className="py-1.5 flex items-center justify-between gap-4 text-[12px]"
+                      className="py-2 flex items-center justify-between gap-4 text-[13px]"
                     >
                       <div className="min-w-0 space-y-0.5">
                         <div className="text-[var(--fg)] truncate">{d.title}</div>
@@ -560,7 +607,7 @@ export function RadarView({
                   ))}
                 </div>
               ) : (
-                <div className="text-[12px] text-[var(--dim)]">
+                <div className="text-[13px] text-[var(--dim)]">
                   itens filtrados fora do crivo mínimo · clique acima para inspecionar motivos
                 </div>
               )}
@@ -570,7 +617,7 @@ export function RadarView({
       )}
 
       {selectedCompare.length >= 2 && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 px-4 py-2 bg-[var(--bg-raised)] border border-[var(--accent)] flex items-center gap-4 text-[12px]">
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 bg-[var(--bg-raised)] border border-[var(--accent)] flex items-center gap-4 text-[13px]">
           <span className="text-[var(--fg)]">
             {selectedCompare.length} selecionados
           </span>

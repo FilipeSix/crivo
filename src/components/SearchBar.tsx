@@ -1,4 +1,9 @@
-import { useState, type FormEvent, type RefObject } from "react";
+import {
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
+} from "react";
 import type {
   DifficultyLevel,
   LanguageFilter,
@@ -10,6 +15,8 @@ import { MascotCat } from "./MascotCat";
 
 interface SearchBarProps {
   loading: boolean;
+  hero?: boolean;
+  suggestions?: string[];
   inputRef?: RefObject<HTMLInputElement | null>;
   onSearch: (req: SearchRequest) => void;
   onInspectUrl: (
@@ -45,8 +52,32 @@ export function isDirectUrl(value: string): boolean {
   return /^https?:\/\/\S+$/i.test(trimmed);
 }
 
+function handleGroupArrowNav(e: ReactKeyboardEvent<HTMLDivElement>) {
+  if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+  const buttons = Array.from(
+    e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")
+  );
+  if (buttons.length <= 1) return;
+  const idx = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  if (idx === -1) return;
+  e.preventDefault();
+  const next =
+    e.key === "ArrowRight"
+      ? (idx + 1) % buttons.length
+      : (idx - 1 + buttons.length) % buttons.length;
+  buttons[next]?.focus();
+}
+
+function filterOptionClass(active: boolean): string {
+  return active
+    ? "cursor-pointer text-[var(--accent)] font-bold underline decoration-2 underline-offset-4 transition-colors"
+    : "cursor-pointer text-[var(--fg)]/70 hover:text-[var(--fg)] hover:underline hover:decoration-1 hover:underline-offset-4 transition-colors";
+}
+
 export function SearchBar({
   loading,
+  hero = false,
+  suggestions = [],
   inputRef,
   onSearch,
   onInspectUrl,
@@ -68,13 +99,12 @@ export function SearchBar({
     );
   }
 
-  function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    const trimmed = query.trim();
+  function runSearch(targetQuery: string) {
+    const trimmed = targetQuery.trim();
     if (!trimmed || loading) return;
     const mh = mustHave.trim() ? mustHave.trim() : null;
 
-    if (urlMode) {
+    if (isDirectUrl(trimmed)) {
       onInspectUrl(trimmed, mh, language, level);
     } else {
       onSearch({
@@ -84,6 +114,31 @@ export function SearchBar({
         language,
         level,
       });
+    }
+  }
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    runSearch(query);
+  }
+
+  function handleInputKeyDown(e: ReactKeyboardEvent<HTMLInputElement>) {
+    if (
+      hero &&
+      !loading &&
+      query.length === 0 &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      (e.key === "1" || e.key === "2" || e.key === "3")
+    ) {
+      const idx = Number(e.key) - 1;
+      const topic = suggestions[idx];
+      if (topic) {
+        e.preventDefault();
+        setQuery(topic);
+        runSearch(topic);
+      }
     }
   }
 
@@ -104,10 +159,16 @@ export function SearchBar({
         }
       >
         {/* Terminal Prompt Row */}
-        <div className="flex items-center gap-2 py-1">
+        <div
+          className={`flex items-center gap-3 ${
+            hero ? "min-h-[52px] py-1.5" : "min-h-[40px] py-1"
+          }`}
+        >
           <span
             aria-hidden="true"
-            className="text-[var(--accent)] font-bold select-none shrink-0"
+            className={`text-[var(--accent)] font-bold select-none shrink-0 ${
+              hero ? "text-[18px]" : "text-[15px]"
+            }`}
           >
             ❯
           </span>
@@ -120,16 +181,23 @@ export function SearchBar({
               onFocus={() => setInputFocused(true)}
               onBlur={() => setInputFocused(false)}
               onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={handleInputKeyDown}
               placeholder="o que você quer aprender hoje? (ou cole uma url)"
-              className={`w-full bg-transparent text-[13px] text-[var(--fg)] placeholder-[var(--dim)] focus:outline-none ${
-                !query && inputFocused ? "caret-transparent" : "caret-[var(--accent)]"
+              className={`w-full bg-transparent text-[var(--fg)] placeholder-[var(--dim)] focus:outline-none ${
+                hero ? "text-[17px] leading-snug" : "text-[15px]"
+              } ${
+                !query && inputFocused
+                  ? "caret-transparent"
+                  : "caret-[var(--accent)]"
               }`}
               disabled={loading}
             />
             {!query && inputFocused && !loading && (
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute left-0 text-[var(--accent)] animate-cursor"
+                className={`pointer-events-none absolute left-0 text-[var(--accent)] animate-cursor ${
+                  hero ? "text-[17px]" : "text-[15px]"
+                }`}
               >
                 █
               </span>
@@ -139,7 +207,7 @@ export function SearchBar({
           <button
             type="submit"
             disabled={loading || !query.trim()}
-            className="tui-action shrink-0 text-[12px] text-[var(--accent)] disabled:text-[var(--dim)] disabled:opacity-40 disabled:cursor-not-allowed"
+            className="tui-action shrink-0 text-[13px] font-bold text-[var(--accent)] disabled:text-[var(--dim)] disabled:opacity-45 disabled:cursor-not-allowed"
           >
             {loading
               ? "[varrendo...]"
@@ -149,16 +217,148 @@ export function SearchBar({
           </button>
         </div>
 
+        {/* Labeled Filters (Hero: stacked rows; Compact: dense labeled rows) */}
+        <div
+          className={`mt-2.5 pt-3 border-t border-[var(--line)] text-[13px] ${
+            hero ? "space-y-2" : "flex flex-wrap items-center gap-x-6 gap-y-2"
+          }`}
+        >
+          {/* tipo */}
+          <div
+            role="group"
+            aria-label="Formato"
+            onKeyDown={handleGroupArrowNav}
+            className="flex flex-wrap items-center gap-x-3.5 gap-y-1"
+          >
+            <span
+              className={`text-[var(--dim)] select-none shrink-0 ${
+                hero ? "w-[9ch]" : ""
+              }`}
+            >
+              tipo
+            </span>
+            <button
+              type="button"
+              aria-pressed={selectedFormats.length === 0}
+              onClick={() => setSelectedFormats([])}
+              className={filterOptionClass(selectedFormats.length === 0)}
+            >
+              todos
+            </button>
+            {FORMAT_OPTIONS.map((opt) => {
+              const active = selectedFormats.includes(opt.id);
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => toggleFormat(opt.id)}
+                  className={filterOptionClass(active)}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* idioma */}
+          <div
+            role="group"
+            aria-label="Idioma"
+            onKeyDown={handleGroupArrowNav}
+            className="flex flex-wrap items-center gap-x-3.5 gap-y-1"
+          >
+            <span
+              className={`text-[var(--dim)] select-none shrink-0 ${
+                hero ? "w-[9ch]" : ""
+              }`}
+            >
+              idioma
+            </span>
+            {LANG_OPTIONS.map((opt) => {
+              const active = language === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setLanguage(opt.id)}
+                  className={filterOptionClass(active)}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* nível */}
+          <div
+            role="group"
+            aria-label="Nível de dificuldade"
+            onKeyDown={handleGroupArrowNav}
+            className="flex flex-wrap items-center gap-x-3.5 gap-y-1"
+          >
+            <span
+              className={`text-[var(--dim)] select-none shrink-0 ${
+                hero ? "w-[9ch]" : ""
+              }`}
+            >
+              nível
+            </span>
+            {LEVEL_OPTIONS.map((opt) => {
+              const active = level === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setLevel(opt.id)}
+                  className={filterOptionClass(active)}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* foco */}
+          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
+            <span
+              className={`text-[var(--dim)] select-none shrink-0 ${
+                hero ? "w-[9ch]" : ""
+              }`}
+            >
+              foco
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowFocus((s) => !s)}
+              aria-expanded={focusVisible}
+              title='exige que o termo apareça no conteúdo real do material (ex.: "python", "prática", "exercícios")'
+              className={filterOptionClass(focusVisible)}
+            >
+              {focusVisible ? "--foco" : "+ --foco"}
+            </button>
+            {hero && !focusVisible && (
+              <span className="text-[var(--dim)]">
+                (adicionar um foco, ex.: &quot;python&quot;, &quot;prática&quot;)
+              </span>
+            )}
+          </div>
+        </div>
+
         {/* Collapsible --foco Secondary Input */}
         {focusVisible && (
-          <div className="mt-2 pt-2 border-t border-[var(--line)] flex items-center gap-2 text-[12px]">
-            <span className="text-[var(--accent)] shrink-0">--foco</span>
+          <div className="mt-2.5 pt-2.5 border-t border-[var(--line)] flex items-center gap-2.5 text-[13px]">
+            <span className="text-[var(--accent)] font-bold shrink-0">
+              --foco
+            </span>
             <input
               type="text"
               value={mustHave}
               onChange={(e) => setMustHave(e.target.value)}
               placeholder="o que não pode faltar? (ex: exemplos em código, exercícios)"
-              className="w-full bg-transparent text-[12px] text-[var(--fg)] placeholder-[var(--dim)] focus:outline-none"
+              className="w-full bg-transparent text-[14px] text-[var(--fg)] placeholder-[var(--dim)] focus:outline-none"
               disabled={loading}
             />
             <button
@@ -174,113 +374,6 @@ export function SearchBar({
             </button>
           </div>
         )}
-
-        {/* Text-Bracket Filters */}
-        <div className="mt-2.5 pt-2 border-t border-[var(--line)] flex flex-wrap items-center justify-between gap-y-1.5 gap-x-4 text-[12px]">
-          {/* Formats */}
-          <div
-            role="group"
-            aria-label="Formato"
-            className="flex flex-wrap items-center gap-2"
-          >
-            <button
-              type="button"
-              onClick={() => setSelectedFormats([])}
-              className={`cursor-pointer transition-colors ${
-                selectedFormats.length === 0
-                  ? "text-[var(--accent)] underline underline-offset-4 font-bold"
-                  : "text-[var(--dim)] hover:text-[var(--fg)]"
-              }`}
-            >
-              {selectedFormats.length === 0 ? "[todos]" : "todos"}
-            </button>
-            {FORMAT_OPTIONS.map((opt) => {
-              const active = selectedFormats.includes(opt.id);
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => toggleFormat(opt.id)}
-                  className={`cursor-pointer transition-colors ${
-                    active
-                      ? "text-[var(--accent)] underline underline-offset-4 font-bold"
-                      : "text-[var(--dim)] hover:text-[var(--fg)]"
-                  }`}
-                >
-                  {active ? `[${opt.label}]` : opt.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Language, Level & --foco */}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <div
-              role="group"
-              aria-label="Idioma"
-              className="inline-flex items-center gap-1.5"
-            >
-              {LANG_OPTIONS.map((opt) => {
-                const active = language === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setLanguage(opt.id)}
-                    className={`cursor-pointer transition-colors ${
-                      active
-                        ? "text-[var(--accent)] underline underline-offset-4 font-bold"
-                        : "text-[var(--dim)] hover:text-[var(--fg)]"
-                    }`}
-                  >
-                    {active ? `[${opt.label}]` : opt.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <span className="text-[var(--line)]">│</span>
-
-            <div
-              role="group"
-              aria-label="Nível de dificuldade"
-              className="inline-flex items-center gap-1.5"
-            >
-              {LEVEL_OPTIONS.map((opt) => {
-                const active = level === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setLevel(opt.id)}
-                    className={`cursor-pointer transition-colors ${
-                      active
-                        ? "text-[var(--accent)] underline underline-offset-4 font-bold"
-                        : "text-[var(--dim)] hover:text-[var(--fg)]"
-                    }`}
-                  >
-                    {active ? `[${opt.label}]` : opt.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <span className="text-[var(--line)]">│</span>
-
-            <button
-              type="button"
-              onClick={() => setShowFocus((s) => !s)}
-              aria-expanded={focusVisible}
-              className={`cursor-pointer transition-colors ${
-                focusVisible
-                  ? "text-[var(--accent)] underline underline-offset-4 font-bold"
-                  : "text-[var(--dim)] hover:text-[var(--fg)]"
-              }`}
-            >
-              {focusVisible ? "[--foco]" : "+ --foco"}
-            </button>
-          </div>
-        </div>
       </BoxFrame>
     </form>
   );

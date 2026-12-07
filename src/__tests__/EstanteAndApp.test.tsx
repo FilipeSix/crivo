@@ -118,7 +118,8 @@ describe("EstanteView & App", () => {
     expect(screen.getByText("1/1")).toBeInTheDocument();
 
     // Filter by status Concluído
-    await user.click(screen.getByRole("button", { name: /^concluído$/i }));
+    const statusGroup = screen.getByRole("group", { name: /filtrar por status/i });
+    await user.click(within(statusGroup).getByRole("button", { name: /^concluído$/i }));
     const filteredListbox = screen.getByRole("listbox");
     expect(within(filteredListbox).getByText("The Rust Book")).toBeInTheDocument();
     expect(screen.queryByText("PostgreSQL Indexes")).not.toBeInTheDocument();

@@ -155,7 +155,7 @@ export function EstanteView({
       >
         <div className="space-y-2.5">
           {/* Prompt filter */}
-          <div className="flex items-center gap-2 py-0.5 text-[12px]">
+          <div className="flex items-center gap-2.5 py-1 text-[14px]">
             <span className="text-[var(--accent)] font-bold">❯</span>
             <div className="relative flex-1 flex items-center min-w-0">
               <input
@@ -165,7 +165,7 @@ export function EstanteView({
                 onBlur={() => setFilterFocused(false)}
                 onChange={(e) => setLocalQuery(e.target.value)}
                 placeholder="filtrar na estante por título, assunto, anotação ou veredito..."
-                className={`w-full bg-transparent text-[13px] text-[var(--fg)] placeholder-[var(--dim)] focus:outline-none ${
+                className={`w-full bg-transparent text-[14px] text-[var(--fg)] placeholder-[var(--dim)] focus:outline-none ${
                   !localQuery && filterFocused
                     ? "caret-transparent"
                     : "caret-[var(--accent)]"
@@ -182,27 +182,31 @@ export function EstanteView({
             </div>
           </div>
 
-          {/* Bracket-text Status & Collection Filters */}
-          <div className="pt-2 border-t border-[var(--line)] flex flex-wrap items-center justify-between gap-2 text-[12px]">
+          {/* Labeled Status & Collection Filters */}
+          <div className="pt-2.5 border-t border-[var(--line)] space-y-2 text-[13px]">
             <div
               role="group"
               aria-label="Filtrar por status"
-              className="flex flex-wrap items-center gap-2.5"
+              className="flex flex-wrap items-center gap-x-3.5 gap-y-1"
             >
+              <span className="w-[9ch] text-[var(--dim)] select-none shrink-0">
+                status
+              </span>
               {STATUS_TABS.map((tab) => {
                 const active = selectedStatus === tab.id;
                 return (
                   <button
                     key={tab.id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setSelectedStatus(tab.id)}
                     className={`cursor-pointer transition-colors ${
                       active
-                        ? "text-[var(--accent)] underline underline-offset-4 font-bold"
-                        : "text-[var(--dim)] hover:text-[var(--fg)]"
+                        ? "text-[var(--accent)] underline decoration-2 underline-offset-4 font-bold"
+                        : "text-[var(--fg)]/70 hover:text-[var(--fg)] hover:underline hover:decoration-1 hover:underline-offset-4"
                     }`}
                   >
-                    {active ? `[${tab.label}]` : tab.label}
+                    {tab.label}
                   </button>
                 );
               })}
@@ -212,18 +216,22 @@ export function EstanteView({
               <div
                 role="group"
                 aria-label="Coleções"
-                className="flex flex-wrap items-center gap-3"
+                className="flex flex-wrap items-center gap-x-3.5 gap-y-1"
               >
+                <span className="w-[9ch] text-[var(--dim)] select-none shrink-0">
+                  coleção
+                </span>
                 <button
                   type="button"
+                  aria-pressed={selectedCollection === null}
                   onClick={() => setSelectedCollection(null)}
                   className={`cursor-pointer transition-colors ${
                     selectedCollection === null
-                      ? "text-[var(--accent)] underline underline-offset-4 font-bold"
-                      : "text-[var(--dim)] hover:text-[var(--fg)]"
+                      ? "text-[var(--accent)] underline decoration-2 underline-offset-4 font-bold"
+                      : "text-[var(--fg)]/70 hover:text-[var(--fg)] hover:underline hover:decoration-1 hover:underline-offset-4"
                   }`}
                 >
-                  {selectedCollection === null ? "[todas]" : "todas"}
+                  todas
                 </button>
                 {collections.map((col) => {
                   const active = selectedCollection === col.name;
@@ -231,17 +239,18 @@ export function EstanteView({
                     <button
                       key={col.name}
                       type="button"
+                      aria-pressed={active}
                       onClick={() =>
                         setSelectedCollection(active ? null : col.name)
                       }
                       className={`inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                         active
-                          ? "text-[var(--accent)] underline underline-offset-4 font-bold"
-                          : "text-[var(--dim)] hover:text-[var(--fg)]"
+                          ? "text-[var(--accent)] underline decoration-2 underline-offset-4 font-bold"
+                          : "text-[var(--fg)]/70 hover:text-[var(--fg)] hover:underline hover:decoration-1 hover:underline-offset-4"
                       }`}
                     >
-                      <span>{active ? `[#${col.name}]` : `#${col.name}`}</span>
-                      <span className="tabular-nums">
+                      <span>#{col.name}</span>
+                      <span className="tabular-nums text-[var(--dim)]">
                         {col.done}/{col.total}
                       </span>
                       <AsciiBar
@@ -286,7 +295,7 @@ export function EstanteView({
             title={`itens (${filtered.length})`}
             typewriterTitle
             right={
-              <span className="text-[11px] text-[var(--dim)]">
+              <span className="text-[13px] text-[var(--dim)]">
                 j/k navegar · enter/x raio-x
               </span>
             }
@@ -294,13 +303,13 @@ export function EstanteView({
             <div
               role="listbox"
               aria-label="Itens da estante"
-              className="relative overflow-hidden divide-y divide-[var(--line)]/50 -mx-3.5 -my-1"
+              className="relative overflow-hidden divide-y divide-[var(--line)]/50 -mx-4 -my-1"
             >
               {safeIndex >= 0 && (
                 <span
                   aria-hidden="true"
                   style={{ transform: `translateY(${railOffsetY}px)` }}
-                  className="selection-rail-indicator pointer-events-none absolute left-3 top-0 z-10 text-[13px] leading-[20px] font-bold text-[var(--accent)]"
+                  className="selection-rail-indicator pointer-events-none absolute left-3 top-0 z-10 text-[14px] leading-[22px] font-bold text-[var(--accent)]"
                 >
                   ▌
                 </span>
@@ -321,7 +330,7 @@ export function EstanteView({
                     style={rowStyle}
                     onClick={() => setSelectedIndex(index)}
                     onDoubleClick={() => onOpenItem(item)}
-                    className={`animate-row-enter grid grid-cols-[12px_26px_84px_82px_92px_24px_1fr] items-center gap-2 px-3 py-1.5 text-[13px] cursor-pointer transition-colors ${
+                    className={`animate-row-enter grid grid-cols-[14px_28px_90px_88px_98px_28px_1fr] items-center gap-2 px-3 py-2 text-[14px] cursor-pointer transition-colors ${
                       isSelected
                         ? "bg-[var(--bg-raised)]"
                         : "hover:bg-[var(--bg-raised)]/60"
@@ -339,13 +348,13 @@ export function EstanteView({
                       showPercent={false}
                       delayMs={staggerIdx * 28 + 60}
                     />
-                    <span className={`text-[12px] truncate ${st.cls}`}>
+                    <span className={`text-[13px] truncate ${st.cls}`}>
                       {st.label}
                     </span>
-                    <span className="text-[12px] text-[var(--dim)] truncate">
+                    <span className="text-[13px] text-[var(--dim)] truncate">
                       #{item.collection}
                     </span>
-                    <span className="text-[12px] text-[var(--dim)]">
+                    <span className="text-[13px] text-[var(--dim)]">
                       {item.card.language}
                     </span>
                     <span
@@ -373,14 +382,14 @@ export function EstanteView({
               raised
               active
               right={
-                <span className="text-[12px] text-[var(--dim)] tabular-nums">
+                <span className="text-[13px] text-[var(--dim)] tabular-nums">
                   {safeIndex + 1}/{filtered.length}
                 </span>
               }
             >
-              <div className="space-y-2.5 text-[12px]">
+              <div className="space-y-3 text-[13px]">
                 <div className="space-y-1">
-                  <div className="text-[13px] font-bold text-[var(--fg)]">
+                  <div className="text-[15px] font-bold text-[var(--fg)]">
                     {selectedItem.card.title}
                   </div>
                   <div className="text-[var(--dim)] flex flex-wrap items-center gap-x-2">
@@ -397,13 +406,13 @@ export function EstanteView({
                 </div>
 
                 {selectedItem.notes && (
-                  <div className="text-[var(--fg)]">
+                  <div className="text-[var(--fg)] text-[14px]">
                     nota: {selectedItem.notes}
                   </div>
                 )}
 
-                <div className="pt-2 border-t border-[var(--line)] flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
+                <div className="pt-2.5 border-t border-[var(--line)] flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-3">
                     <span className="text-[var(--dim)]">status:</span>
                     {ITEM_STATUS_OPTIONS.map((opt) => {
                       const active = selectedItem.status === opt.id;
@@ -414,11 +423,11 @@ export function EstanteView({
                           onClick={() => onStatusChange(selectedItem.id, opt.id)}
                           className={`cursor-pointer transition-colors ${
                             active
-                              ? "text-[var(--accent)] underline underline-offset-4 font-bold"
-                              : "text-[var(--dim)] hover:text-[var(--fg)]"
+                              ? "text-[var(--accent)] underline decoration-2 underline-offset-4 font-bold"
+                              : "text-[var(--fg)]/70 hover:text-[var(--fg)] hover:underline hover:decoration-1 hover:underline-offset-4"
                           }`}
                         >
-                          {active ? `[${opt.label}]` : opt.label}
+                          {opt.label}
                         </button>
                       );
                     })}

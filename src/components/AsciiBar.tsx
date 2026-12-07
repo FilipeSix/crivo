@@ -42,7 +42,7 @@ export function AsciiBar({
     : undefined;
 
   return (
-    <span className="inline-flex items-center gap-1.5 text-[12px] tabular-nums">
+    <span className="inline-flex items-center gap-1.5 text-[13px] tabular-nums">
       {label && <span className="text-[var(--dim)]">{label}</span>}
       <span className="inline-flex items-center">
         {filled > 0 && (

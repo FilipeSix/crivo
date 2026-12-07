@@ -194,4 +194,40 @@ describe("SearchBar & TelemetryConsole", () => {
       vi.useRealTimers();
     }
   });
+
+  it("renders labeled filters and triggers numbered suggestion on key 1/2/3 when hero input is empty", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+
+    render(
+      <SearchBar
+        loading={false}
+        hero
+        suggestions={[
+          "matemática para programação",
+          "banco de dados vetorial na prática",
+          "rust async tokio fundamentos",
+        ]}
+        onSearch={onSearch}
+        onInspectUrl={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText("tipo")).toBeInTheDocument();
+    expect(screen.getByText("idioma")).toBeInTheDocument();
+    expect(screen.getByText("nível")).toBeInTheDocument();
+    expect(screen.getByText("foco")).toBeInTheDocument();
+
+    const input = screen.getByPlaceholderText(/o que você quer aprender/i);
+    await user.click(input);
+    fireEvent.keyDown(input, { key: "2" });
+
+    expect(onSearch).toHaveBeenCalledWith({
+      query: "banco de dados vetorial na prática",
+      mustHave: null,
+      formats: [],
+      language: "both",
+      level: "any",
+    });
+  });
 });

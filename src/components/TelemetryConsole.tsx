@@ -92,7 +92,7 @@ export function TelemetryConsole({
     return (
       <section
         aria-label="Telemetria ao vivo"
-        className="flex items-center justify-between gap-3 py-1 border-b border-[var(--line)] text-[12px] text-[var(--dim)]"
+        className="flex items-center justify-between gap-3 py-1.5 border-b border-[var(--line)] text-[13px] text-[var(--dim)]"
       >
         <div className="flex items-center gap-2 min-w-0">
           <TypewriterText
@@ -127,7 +127,7 @@ export function TelemetryConsole({
         active={active}
         raised
         right={
-          <span className="inline-flex items-center gap-2 text-[12px]">
+          <span className="inline-flex items-center gap-2 text-[13px]">
             {active && (
               <span className="text-[var(--dim)] tabular-nums">
                 {(elapsedTenths / 10).toFixed(1)}s
@@ -154,7 +154,7 @@ export function TelemetryConsole({
           </span>
         }
       >
-        <div className="space-y-1.5 text-[12px]">
+        <div className="space-y-1.5 text-[13px]">
           {rows.length === 0 && active && (
             <div className="flex items-center gap-2 text-[var(--dim)]">
               <span className="text-[var(--accent)]">{spinner}</span>

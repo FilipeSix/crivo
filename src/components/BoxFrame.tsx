@@ -33,7 +33,7 @@ export function BoxFrame({
   return (
     <div className={`relative ${bgClass} ${className}`}>
       {/* Top box-drawing border with embedded title */}
-      <div className="flex items-center text-[12px] leading-none select-none">
+      <div className="flex items-center text-[13px] leading-none select-none">
         <span aria-hidden="true" className={`${glyphColor} shrink-0`}>
           ┌─
         </span>
@@ -66,12 +66,12 @@ export function BoxFrame({
       </div>
 
       {/* Side walls & body */}
-      <div className={`border-x ${borderColor} px-3.5 py-2.5`}>{children}</div>
+      <div className={`border-x ${borderColor} px-4 py-3`}>{children}</div>
 
       {/* Bottom box-drawing border */}
       <div
         aria-hidden="true"
-        className="flex items-center text-[12px] leading-none select-none"
+        className="flex items-center text-[13px] leading-none select-none"
       >
         <span className={`${glyphColor} shrink-0`}>└</span>
         <span className={`flex-1 border-b ${borderColor}`} />
