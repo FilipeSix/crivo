@@ -76,7 +76,7 @@ interface RiftSpark {
   accent: boolean;
 }
 
-const SIDEBAR_W = 240;
+const SIDEBAR_W = 248;
 const STRIKE_ANTICIPATION_MS = 150;
 const STRIKE_SWOOP_MS = 520;
 const STRIKE_TOTAL_MS = STRIKE_ANTICIPATION_MS + STRIKE_SWOOP_MS; // 670ms
@@ -216,10 +216,10 @@ export class HarpyEngine {
   private protectedRects: Rect[] = [];
   private lastRectScanAt = 0;
 
-  private fgColor = "#e8dcc4";
-  private dimColor = "#a89878";
-  private accentColor = "#ffb000";
-  private accentDimColor = "#8a6200";
+  private fgColor = "#f2efe9";
+  private dimColor = "#a39f98";
+  private accentColor = "#d4af63";
+  private accentDimColor = "#8a703b";
 
   constructor() {
     this.poses = buildAllHarpyPoses();
@@ -238,10 +238,10 @@ export class HarpyEngine {
     width: number,
     height: number
   ) {
-    this.fgColor = readCssVar("--fg", "#e8dcc4");
-    this.dimColor = readCssVar("--dim", "#a89878");
-    this.accentColor = readCssVar("--accent", "#ffb000");
-    this.accentDimColor = readCssVar("--accent-dim", "#8a6200");
+    this.fgColor = readCssVar("--fg", "#f2efe9");
+    this.dimColor = readCssVar("--dim", "#a39f98");
+    this.accentColor = readCssVar("--accent", "#d4af63");
+    this.accentDimColor = readCssVar("--accent-dim", "#8a703b");
 
     const availW = Math.max(400, width - SIDEBAR_W);
     this.fontPx = availW < 760 || height < 620 ? 9 : 11;
@@ -583,7 +583,7 @@ export class HarpyEngine {
     traceRiftPath();
 
     // 1. Deeper obsidian space-time void physically tearing open the page background
-    ctx.fillStyle = "#080604";
+    ctx.fillStyle = "#070709";
     ctx.globalAlpha = 0.96 * openAmt * Math.max(0.45, mask);
     ctx.fill();
 
@@ -1030,7 +1030,7 @@ export class HarpyEngine {
     } else {
       // IDLE: Calm sentinel perched in the bottom-right corner — ONLY breathing, crest breeze, blink!
       const breathY = Math.sin(sinceMount * 0.0022) * 2.3;
-      const baseAlpha = hasResults ? 0.065 : 0.17;
+      const baseAlpha = hasResults ? 0.055 : 0.15;
       const matOrigin = this.rematerializeAt > 0 ? this.rematerializeAt : this.mountedAt;
       const matElapsed = now - matOrigin;
       const matAge = matElapsed < 1050 ? matElapsed : null;

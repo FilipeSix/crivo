@@ -76,7 +76,7 @@ export function BootSplash({ onDone, forceShow = false }: BootSplashProps) {
         setDismissed(true);
         onDone?.();
       }}
-      className={`fixed inset-0 z-[100] bg-[#0c0907] flex flex-col items-center justify-center overflow-hidden select-none cursor-pointer ${
+      className={`fixed inset-0 z-[100] bg-[#09090b] flex flex-col items-center justify-center overflow-hidden select-none cursor-pointer ${
         exiting ? "boot-exit pointer-events-none" : ""
       }`}
     >
@@ -117,20 +117,20 @@ export function BootSplash({ onDone, forceShow = false }: BootSplashProps) {
             {/* Swept Harpy crest suggestions above outer brows */}
             <path
               d="M68 28 L34 6 M94 24 L68 4 M292 28 L326 6 M266 24 L292 4"
-              stroke="var(--decor)"
+              stroke="var(--muted)"
               strokeWidth="1.2"
-              strokeLinecap="square"
+              strokeLinecap="round"
             />
             {/* Sharp raptor brow ridge & central beak chevron */}
             <path
               d="M36 42 L144 68 L180 98 L216 68 L324 42"
               stroke="var(--dim)"
               strokeWidth="1.25"
-              strokeLinejoin="miter"
+              strokeLinejoin="round"
             />
             <path
               d="M168 88 L180 112 L192 88"
-              stroke="var(--line)"
+              stroke="var(--line-strong)"
               strokeWidth="1.2"
             />
           </g>
@@ -150,7 +150,7 @@ export function BootSplash({ onDone, forceShow = false }: BootSplashProps) {
             />
             {/* Piercing contracting pupil + specular glint */}
             <g className="boot-pupil">
-              <circle cx="102" cy="60" r="11.5" fill="#0c0907" />
+              <circle cx="102" cy="60" r="11.5" fill="#09090b" />
               <circle cx="97" cy="55.5" r="2.4" fill="var(--fg)" />
             </g>
             {/* Upper & lower dark eyelids sliding apart to open the eye */}
@@ -159,7 +159,7 @@ export function BootSplash({ onDone, forceShow = false }: BootSplashProps) {
               y="18"
               width="120"
               height="42"
-              fill="#0c0907"
+              fill="#09090b"
               className="boot-lid-top"
             />
             <rect
@@ -167,7 +167,7 @@ export function BootSplash({ onDone, forceShow = false }: BootSplashProps) {
               y="60"
               width="120"
               height="42"
-              fill="#0c0907"
+              fill="#09090b"
               className="boot-lid-bottom"
             />
           </g>
@@ -194,7 +194,7 @@ export function BootSplash({ onDone, forceShow = false }: BootSplashProps) {
             />
             {/* Piercing contracting pupil + specular glint */}
             <g className="boot-pupil">
-              <circle cx="258" cy="60" r="11.5" fill="#0c0907" />
+              <circle cx="258" cy="60" r="11.5" fill="#09090b" />
               <circle cx="253" cy="55.5" r="2.4" fill="var(--fg)" />
             </g>
             {/* Upper & lower dark eyelids sliding apart to open the eye */}
@@ -203,7 +203,7 @@ export function BootSplash({ onDone, forceShow = false }: BootSplashProps) {
               y="18"
               width="120"
               height="42"
-              fill="#0c0907"
+              fill="#09090b"
               className="boot-lid-top"
             />
             <rect
@@ -211,7 +211,7 @@ export function BootSplash({ onDone, forceShow = false }: BootSplashProps) {
               y="60"
               width="120"
               height="42"
-              fill="#0c0907"
+              fill="#09090b"
               className="boot-lid-bottom"
             />
           </g>
@@ -225,12 +225,12 @@ export function BootSplash({ onDone, forceShow = false }: BootSplashProps) {
         </svg>
 
         {/* Minimal wordmark appearing as the gaze locks */}
-        <div className="boot-title-reveal text-center space-y-1">
-          <div className="text-[20px] font-bold text-[var(--fg)] tracking-[0.22em]">
+        <div className="boot-title-reveal text-center space-y-1.5">
+          <div className="font-mono text-[18px] font-medium text-[var(--fg)] tracking-[0.26em]">
             crivo
           </div>
-          <div className="text-[11px] text-[var(--decor)]">
-            clique ou pressione qualquer tecla para pular
+          <div className="text-[11px] text-[var(--muted)]">
+            Clique ou pressione qualquer tecla para pular
           </div>
         </div>
       </div>

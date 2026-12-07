@@ -32,9 +32,9 @@ export function AsciiBar({
       : tone === "emerald" || tone === "cyan"
         ? "text-[var(--accent)]"
         : pct >= 75
-          ? "text-[var(--ok)]"
+          ? "text-[var(--accent)]"
           : pct >= 55
-            ? "text-[var(--warn)]"
+            ? "text-[var(--dim)]"
             : "text-[var(--err)]";
 
   const barStyle = animate
@@ -42,9 +42,9 @@ export function AsciiBar({
     : undefined;
 
   return (
-    <span className="inline-flex items-center gap-1.5 text-[13px] tabular-nums">
-      {label && <span className="text-[var(--dim)]">{label}</span>}
-      <span className="inline-flex items-center">
+    <span className="font-mono-tui inline-flex items-center gap-2 text-[12px] tabular-nums">
+      {label && <span className="text-[var(--muted)]">{label}</span>}
+      <span className="inline-flex items-center tracking-[-0.04em]">
         {filled > 0 && (
           <span
             style={barStyle}
@@ -54,11 +54,13 @@ export function AsciiBar({
           </span>
         )}
         {empty > 0 && (
-          <span className="text-[var(--line)]">{"░".repeat(empty)}</span>
+          <span className="text-[rgba(242,239,233,0.12)]">
+            {"░".repeat(empty)}
+          </span>
         )}
       </span>
       {showPercent && (
-        <span className={`${colorClass} min-w-[3.2ch] text-right`}>
+        <span className={`${colorClass} min-w-[3.4ch] text-right`}>
           {pct}%
         </span>
       )}

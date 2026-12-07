@@ -28,7 +28,7 @@ export function TypewriterText({
   } as CSSProperties;
 
   const surfaceClass =
-    surface === "raised" ? "bg-[var(--bg-raised)]" : "bg-[var(--bg)]";
+    surface === "raised" ? "bg-[var(--bg-card)]" : "bg-[var(--bg)]";
 
   return (
     <span className={`relative inline-block overflow-hidden align-bottom ${className}`}>

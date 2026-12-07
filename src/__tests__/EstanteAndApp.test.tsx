@@ -157,7 +157,7 @@ describe("EstanteView & App", () => {
     expect(harpy.tagName.toLowerCase()).toBe("svg");
     expect(harpy).toHaveAttribute("aria-hidden", "true");
     expect(
-      screen.getByText(/sua estante está vazia por enquanto\./i)
+      screen.getByText(/sua estante está vazia por enquanto/i)
     ).toBeInTheDocument();
 
     unmount();

@@ -1,3 +1,4 @@
+import { ChevronDown, ChevronUp, Terminal } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { TelemetryEvent, TelemetryStatus } from "../types/crivo";
 import { AsciiBar } from "./AsciiBar";
@@ -21,17 +22,17 @@ const BRAILLE_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", 
 function badgeStyle(status: TelemetryStatus): { tag: string; cls: string } {
   switch (status) {
     case "scan":
-      return { tag: "[SCAN]", cls: "text-[var(--dim)]" };
+      return { tag: "[SCAN]", cls: "text-[var(--muted)]" };
     case "fetch":
-      return { tag: "[FETCH]", cls: "text-[var(--fg)]" };
+      return { tag: "[FETCH]", cls: "text-[var(--dim)]" };
     case "parse":
       return { tag: "[PARSE]", cls: "text-[var(--accent)]" };
     case "ok":
-      return { tag: "[OK]", cls: "text-[var(--ok)] font-bold" };
+      return { tag: "[OK]", cls: "text-[var(--ok)] font-medium" };
     case "warn":
-      return { tag: "[WARN]", cls: "text-[var(--warn)] font-bold" };
+      return { tag: "[WARN]", cls: "text-[var(--warn)] font-medium" };
     case "skip":
-      return { tag: "[SKIP]", cls: "text-[var(--dim)]" };
+      return { tag: "[SKIP]", cls: "text-[var(--muted)]" };
   }
 }
 
@@ -79,7 +80,7 @@ export function TelemetryConsole({
   const warnCount = rows.filter((r) => r.status === "warn").length;
   const spinner = BRAILLE_FRAMES[frame % BRAILLE_FRAMES.length];
 
-  // Minimalist 1-line status bar when search is complete
+  // Quiet 1-line summary bar when search is complete
   if (!active && !expandedWhenIdle) {
     const headline = summary
       ? `${summary.approvedCount} aprovados · ${summary.discardedCount} descartados · ${(
@@ -92,13 +93,13 @@ export function TelemetryConsole({
     return (
       <section
         aria-label="Telemetria ao vivo"
-        className="flex items-center justify-between gap-3 py-1.5 border-b border-[var(--line)] text-[13px] text-[var(--dim)]"
+        className="flex items-center justify-between gap-4 px-1 py-1 text-[13px] text-[var(--dim)]"
       >
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="font-mono-tui flex items-center gap-2 min-w-0 tabular-nums">
           <TypewriterText
             text={headline}
             surface="bg"
-            durationMs={360}
+            durationMs={300}
             className="truncate"
           />
           {warnCount > 0 && (
@@ -111,9 +112,10 @@ export function TelemetryConsole({
           <button
             type="button"
             onClick={() => setExpandedWhenIdle(true)}
-            className="tui-action-dim shrink-0"
+            className="btn-ghost font-mono-tui text-[12px] px-2 py-1 shrink-0"
           >
-            [ver log]
+            <Terminal size={13} strokeWidth={1.5} />
+            <span>[ver log]</span>
           </button>
         )}
       </section>
@@ -121,15 +123,15 @@ export function TelemetryConsole({
   }
 
   return (
-    <section aria-label="Telemetria ao vivo">
+    <section aria-label="Telemetria ao vivo" data-protect-rect>
       <BoxFrame
-        title={active ? `${spinner} buscando` : "log da varredura"}
+        title={active ? `${spinner} varrendo fontes` : "log da varredura"}
         active={active}
         raised
         right={
-          <span className="inline-flex items-center gap-2 text-[13px]">
+          <div className="inline-flex items-center gap-2 text-[12px]">
             {active && (
-              <span className="text-[var(--dim)] tabular-nums">
+              <span className="font-mono-tui text-[var(--muted)] tabular-nums">
                 {(elapsedTenths / 10).toFixed(1)}s
               </span>
             )}
@@ -137,28 +139,38 @@ export function TelemetryConsole({
               <button
                 type="button"
                 onClick={() => setShowRaw((s) => !s)}
-                className="tui-action-dim"
+                className="btn-ghost font-mono-tui text-[12px] px-2 py-0.5"
               >
-                {showRaw ? "[- bruto]" : `[+ bruto (${events.length})]`}
+                {showRaw ? (
+                  <>
+                    <ChevronUp size={13} strokeWidth={1.5} />
+                    <span>bruto</span>
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown size={13} strokeWidth={1.5} />
+                    <span>bruto ({events.length})</span>
+                  </>
+                )}
               </button>
             )}
             {!active && (
               <button
                 type="button"
                 onClick={() => setExpandedWhenIdle(false)}
-                className="tui-action-dim"
+                className="btn-ghost font-mono-tui text-[12px] px-2 py-0.5"
               >
-                [recolher]
+                Recolher
               </button>
             )}
-          </span>
+          </div>
         }
       >
-        <div className="space-y-1.5 text-[13px]">
+        <div className="space-y-2 text-[13px]">
           {rows.length === 0 && active && (
-            <div className="flex items-center gap-2 text-[var(--dim)]">
+            <div className="font-mono-tui flex items-center gap-2.5 text-[var(--dim)]">
               <span className="text-[var(--accent)]">{spinner}</span>
-              <span>inicializando adaptadores paralelos em rust...</span>
+              <span>Inicializando adaptadores paralelos em Rust</span>
             </div>
           )}
 
@@ -171,7 +183,7 @@ export function TelemetryConsole({
             return (
               <div
                 key={ev.sourceId}
-                className="grid grid-cols-[14px_62px_92px_1fr_auto] items-center gap-2 py-0.5"
+                className="font-mono-tui grid grid-cols-[16px_64px_96px_1fr_auto] items-center gap-3 py-0.5 text-[12px]"
               >
                 <span
                   className={
@@ -180,7 +192,7 @@ export function TelemetryConsole({
                       : ev.status === "warn"
                         ? "text-[var(--warn)]"
                         : ev.status === "skip"
-                          ? "text-[var(--dim)]"
+                          ? "text-[var(--muted)]"
                           : "text-[var(--ok)]"
                   }
                 >
@@ -194,7 +206,9 @@ export function TelemetryConsole({
                 </span>
                 <span className={b.cls}>{b.tag}</span>
                 <span className="text-[var(--fg)] truncate">{ev.sourceId}</span>
-                <span className="text-[var(--dim)] truncate">{ev.message}</span>
+                <span className="font-sans-ui text-[var(--dim)] truncate text-[13px]">
+                  {ev.message}
+                </span>
                 <AsciiBar
                   value={ev.progress}
                   blocks={10}
@@ -206,7 +220,7 @@ export function TelemetryConsole({
           })}
 
           {showRaw && events.length > 0 && (
-            <div className="mt-2 pt-2 border-t border-[var(--line)] max-h-36 overflow-y-auto space-y-1 text-[11px] text-[var(--dim)]">
+            <div className="mt-3 pt-3 border-t border-[var(--line)] max-h-40 overflow-y-auto space-y-1 font-mono-tui text-[11px] text-[var(--muted)]">
               {events.map((ev, i) => (
                 <div key={`${ev.sourceId}-${i}`} className="truncate">
                   <span>[{String(i + 1).padStart(2, "0")}]</span>{" "}

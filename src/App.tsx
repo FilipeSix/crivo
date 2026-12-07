@@ -262,7 +262,7 @@ export default function App() {
     try {
       const bundle = await buildAiPrompt(goal, cards);
       await copyToClipboard(bundle.prompt);
-      showToast("Prompt copiado para a área de transferência!");
+      showToast("Prompt copiado para a área de transferência");
       return bundle;
     } catch (err) {
       showToast(`Erro ao copiar prompt: ${String(err)}`);
@@ -274,7 +274,7 @@ export default function App() {
     try {
       await saveAiVerdict(cards, verdict);
       await refreshShelf();
-      showToast("Veredito da IA salvo na Estante!");
+      showToast("Veredito da IA salvo na Estante");
     } catch (err) {
       showToast(`Erro ao salvar veredito: ${String(err)}`);
       throw err;
@@ -305,10 +305,10 @@ export default function App() {
         telemetryEvents={events}
       />
 
-      <main className="relative z-[1] flex-1 min-w-0 h-screen overflow-y-auto px-6 py-5">
+      <main className="relative z-[1] flex-1 min-w-0 h-screen overflow-y-auto px-8 py-7">
         <div
           key={renderedView}
-          className={`max-w-5xl mx-auto ${
+          className={`max-w-[1440px] mx-auto ${
             tabExiting ? "tab-fade-exit" : "animate-tab-enter"
           }`}
         >
@@ -376,9 +376,10 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-4 right-4 z-50 px-3 py-2 bg-[var(--bg-raised)] border border-[var(--accent)] text-xs text-[var(--accent)]"
+          className="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-[10px] surface-raised border-[rgba(212,175,99,0.3)] text-[13px] text-[var(--fg)] shadow-[0_12px_32px_rgba(0,0,0,0.45)] flex items-center gap-2"
         >
-          ● {toast}
+          <span className="text-[var(--accent)] text-[10px]">●</span>
+          <span>{toast}</span>
         </div>
       )}
     </div>

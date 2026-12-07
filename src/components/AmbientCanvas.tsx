@@ -174,12 +174,12 @@ export function AmbientCanvas({
     let height = window.innerHeight;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    let lineColor = readCssVar("--line", "#2e271d");
-    let bgColor = readCssVar("--bg", "#14110d");
-    let dimColor = readCssVar("--dim", "#a89878");
-    let accentColor = readCssVar("--accent", "#ffb000");
+    let dotColor = readCssVar("--decor", "#484643");
+    let bgColor = readCssVar("--bg", "#101012");
+    let dimColor = readCssVar("--dim", "#a39f98");
+    let accentColor = readCssVar("--accent", "#d4af63");
 
-    let staticCache = buildStaticCache(width, height, lineColor, bgColor);
+    let staticCache = buildStaticCache(width, height, dotColor, bgColor);
     let particles = createParticles(width, height);
     let sparks: GridSpark[] = [];
     let lastSparkAt = 0;
@@ -200,12 +200,12 @@ export function AmbientCanvas({
       canvas.style.height = `${height}px`;
       context.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      lineColor = readCssVar("--line", "#2e271d");
-      bgColor = readCssVar("--bg", "#14110d");
-      dimColor = readCssVar("--dim", "#a89878");
-      accentColor = readCssVar("--accent", "#ffb000");
+      dotColor = readCssVar("--decor", "#484643");
+      bgColor = readCssVar("--bg", "#101012");
+      dimColor = readCssVar("--dim", "#a39f98");
+      accentColor = readCssVar("--accent", "#d4af63");
 
-      staticCache = buildStaticCache(width, height, lineColor, bgColor);
+      staticCache = buildStaticCache(width, height, dotColor, bgColor);
       particles = createParticles(width, height);
       harpy.refreshMetrics(context, width, height);
 
@@ -222,7 +222,7 @@ export function AmbientCanvas({
 
       if (staticCache) {
         context.save();
-        context.globalAlpha = 0.28 * ambientScale;
+        context.globalAlpha = 0.24 * ambientScale;
         context.drawImage(staticCache, 0, 0, width, height);
         context.restore();
       }

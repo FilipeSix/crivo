@@ -1,3 +1,4 @@
+import { CornerDownLeft, Link2, SlidersHorizontal, X } from "lucide-react";
 import {
   useState,
   type FormEvent,
@@ -10,7 +11,6 @@ import type {
   MaterialFormat,
   SearchRequest,
 } from "../types/crivo";
-import { BoxFrame } from "./BoxFrame";
 
 interface SearchBarProps {
   loading: boolean;
@@ -27,23 +27,23 @@ interface SearchBarProps {
 }
 
 const FORMAT_OPTIONS: { id: MaterialFormat; label: string }[] = [
-  { id: "video", label: "vídeos" },
-  { id: "pdf", label: "pdfs" },
-  { id: "guide", label: "guias" },
-  { id: "course", label: "cursos" },
+  { id: "video", label: "Vídeos" },
+  { id: "pdf", label: "PDFs" },
+  { id: "guide", label: "Guias" },
+  { id: "course", label: "Cursos" },
 ];
 
 const LANG_OPTIONS: { id: LanguageFilter; label: string }[] = [
-  { id: "both", label: "pt+en" },
-  { id: "pt", label: "pt" },
-  { id: "en", label: "en" },
+  { id: "both", label: "PT + EN" },
+  { id: "pt", label: "PT" },
+  { id: "en", label: "EN" },
 ];
 
 const LEVEL_OPTIONS: { id: DifficultyLevel; label: string }[] = [
-  { id: "any", label: "qualquer" },
-  { id: "beginner", label: "iniciante" },
-  { id: "intermediate", label: "intermediário" },
-  { id: "advanced", label: "avançado" },
+  { id: "any", label: "Qualquer" },
+  { id: "beginner", label: "Iniciante" },
+  { id: "intermediate", label: "Intermediário" },
+  { id: "advanced", label: "Avançado" },
 ];
 
 export function isDirectUrl(value: string): boolean {
@@ -69,8 +69,8 @@ function handleGroupArrowNav(e: ReactKeyboardEvent<HTMLDivElement>) {
 
 function filterOptionClass(active: boolean): string {
   return active
-    ? "cursor-pointer text-[var(--accent)] font-bold underline decoration-2 underline-offset-4 transition-colors"
-    : "cursor-pointer text-[var(--fg)]/70 hover:text-[var(--fg)] hover:underline hover:decoration-1 hover:underline-offset-4 transition-colors";
+    ? "cursor-pointer px-2 py-0.5 rounded-[6px] bg-[var(--accent-soft)] text-[var(--accent)] font-medium transition-colors"
+    : "cursor-pointer px-2 py-0.5 rounded-[6px] text-[var(--dim)] hover:text-[var(--fg)] hover:bg-[rgba(242,239,233,0.05)] transition-colors";
 }
 
 export function SearchBar({
@@ -142,30 +142,18 @@ export function SearchBar({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="relative">
-      <BoxFrame
-        title="~/radar"
-        active={loading || inputFocused}
-        typewriterTitle
-        className="z-[2]"
-        right={
-          urlMode ? (
-            <span className="text-[var(--accent)] font-bold">
-              modo link direto
-            </span>
-          ) : undefined
-        }
-      >
-        {/* Terminal Prompt Row */}
+    <form onSubmit={handleSubmit} className="relative z-[2]">
+      <div className="surface-command rounded-[12px] overflow-hidden">
+        {/* Command Prompt Input Row */}
         <div
-          className={`flex items-center gap-3 ${
-            hero ? "min-h-[52px] py-1.5" : "min-h-[40px] py-1"
+          className={`flex items-center gap-3 px-5 ${
+            hero ? "min-h-[60px] py-3" : "min-h-[52px] py-2.5"
           }`}
         >
           <span
             aria-hidden="true"
-            className={`text-[var(--accent)] font-bold select-none shrink-0 ${
-              hero ? "text-[18px]" : "text-[15px]"
+            className={`font-mono-tui text-[var(--accent)] font-medium select-none shrink-0 ${
+              hero ? "text-[18px]" : "text-[16px]"
             }`}
           >
             ❯
@@ -180,9 +168,9 @@ export function SearchBar({
               onBlur={() => setInputFocused(false)}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={handleInputKeyDown}
-              placeholder="o que você quer aprender hoje? (ou cole uma url)"
-              className={`w-full bg-transparent text-[var(--fg)] placeholder-[var(--dim)] focus:outline-none ${
-                hero ? "text-[17px] leading-snug" : "text-[15px]"
+              placeholder="O que você quer aprender hoje? (ou cole uma URL)"
+              className={`w-full bg-transparent text-[var(--fg)] placeholder-[var(--muted)] focus:outline-none ${
+                hero ? "text-[16px] leading-snug" : "text-[15px]"
               } ${
                 !query && inputFocused
                   ? "caret-transparent"
@@ -193,8 +181,8 @@ export function SearchBar({
             {!query && inputFocused && !loading && (
               <span
                 aria-hidden="true"
-                className={`pointer-events-none absolute left-0 text-[var(--accent)] animate-cursor ${
-                  hero ? "text-[17px]" : "text-[15px]"
+                className={`font-mono-tui pointer-events-none absolute left-0 text-[var(--accent)] animate-cursor ${
+                  hero ? "text-[16px]" : "text-[15px]"
                 }`}
               >
                 █
@@ -202,23 +190,37 @@ export function SearchBar({
             )}
           </div>
 
+          {urlMode && (
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[var(--accent-soft)] text-[var(--accent)] font-mono-tui text-[11px] shrink-0">
+              <Link2 size={13} strokeWidth={1.5} />
+              <span>Modo link direto</span>
+            </span>
+          )}
+
           <button
             type="submit"
             disabled={loading || !query.trim()}
-            className="tui-action shrink-0 text-[13px] font-bold text-[var(--accent)] disabled:text-[var(--dim)] disabled:opacity-45 disabled:cursor-not-allowed"
+            className="btn-primary h-9 px-4 text-[13px] shrink-0"
           >
-            {loading
-              ? "[varrendo...]"
-              : urlMode
-                ? "[enter] inspecionar"
-                : "[enter] filtrar"}
+            <span>
+              {loading
+                ? "Varrendo..."
+                : urlMode
+                  ? "Inspecionar"
+                  : "Filtrar"}
+            </span>
+            {!loading && (
+              <CornerDownLeft size={14} strokeWidth={1.75} className="opacity-70" />
+            )}
           </button>
         </div>
 
-        {/* Labeled Filters (Hero: stacked rows; Compact: dense labeled rows) */}
+        {/* Clean Structured Filters Bar */}
         <div
-          className={`mt-2.5 pt-3 border-t border-[var(--line)] text-[13px] ${
-            hero ? "space-y-2" : "flex flex-wrap items-center gap-x-6 gap-y-2"
+          className={`px-5 py-3 border-t border-[var(--line)] bg-[rgba(255,255,255,0.015)] text-[13px] ${
+            hero
+              ? "grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-2.5"
+              : "flex flex-wrap items-center gap-x-6 gap-y-2"
           }`}
         >
           {/* tipo */}
@@ -226,13 +228,9 @@ export function SearchBar({
             role="group"
             aria-label="Formato"
             onKeyDown={handleGroupArrowNav}
-            className="flex flex-wrap items-center gap-x-3.5 gap-y-1"
+            className="flex flex-wrap items-center gap-1"
           >
-            <span
-              className={`text-[var(--dim)] select-none shrink-0 ${
-                hero ? "w-[9ch]" : ""
-              }`}
-            >
+            <span className="font-mono-tui text-[11px] text-[var(--muted)] w-[6.5ch] shrink-0 select-none">
               tipo
             </span>
             <button
@@ -241,7 +239,7 @@ export function SearchBar({
               onClick={() => setSelectedFormats([])}
               className={filterOptionClass(selectedFormats.length === 0)}
             >
-              todos
+              Todos
             </button>
             {FORMAT_OPTIONS.map((opt) => {
               const active = selectedFormats.includes(opt.id);
@@ -264,13 +262,9 @@ export function SearchBar({
             role="group"
             aria-label="Idioma"
             onKeyDown={handleGroupArrowNav}
-            className="flex flex-wrap items-center gap-x-3.5 gap-y-1"
+            className="flex flex-wrap items-center gap-1"
           >
-            <span
-              className={`text-[var(--dim)] select-none shrink-0 ${
-                hero ? "w-[9ch]" : ""
-              }`}
-            >
+            <span className="font-mono-tui text-[11px] text-[var(--muted)] w-[6.5ch] shrink-0 select-none">
               idioma
             </span>
             {LANG_OPTIONS.map((opt) => {
@@ -294,13 +288,9 @@ export function SearchBar({
             role="group"
             aria-label="Nível de dificuldade"
             onKeyDown={handleGroupArrowNav}
-            className="flex flex-wrap items-center gap-x-3.5 gap-y-1"
+            className="flex flex-wrap items-center gap-1"
           >
-            <span
-              className={`text-[var(--dim)] select-none shrink-0 ${
-                hero ? "w-[9ch]" : ""
-              }`}
-            >
+            <span className="font-mono-tui text-[11px] text-[var(--muted)] w-[6.5ch] shrink-0 select-none">
               nível
             </span>
             {LEVEL_OPTIONS.map((opt) => {
@@ -320,26 +310,25 @@ export function SearchBar({
           </div>
 
           {/* foco */}
-          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
-            <span
-              className={`text-[var(--dim)] select-none shrink-0 ${
-                hero ? "w-[9ch]" : ""
-              }`}
-            >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-mono-tui text-[11px] text-[var(--muted)] w-[6.5ch] shrink-0 select-none">
               foco
             </span>
             <button
               type="button"
               onClick={() => setShowFocus((s) => !s)}
               aria-expanded={focusVisible}
-              title='exige que o termo apareça no conteúdo real do material (ex.: "python", "prática", "exercícios")'
-              className={filterOptionClass(focusVisible)}
+              title='Exige que o termo apareça no conteúdo real do material (ex.: "python", "prática", "exercícios")'
+              className={`inline-flex items-center gap-1.5 font-mono-tui text-[12px] ${filterOptionClass(
+                focusVisible
+              )}`}
             >
-              {focusVisible ? "--foco" : "+ --foco"}
+              <SlidersHorizontal size={12} strokeWidth={1.5} />
+              <span>{focusVisible ? "--foco" : "+ --foco"}</span>
             </button>
             {hero && !focusVisible && (
-              <span className="text-[var(--dim)]">
-                (adicionar um foco, ex.: &quot;python&quot;, &quot;prática&quot;)
+              <span className="text-[12px] text-[var(--muted)]">
+                exigir termo no conteúdo
               </span>
             )}
           </div>
@@ -347,16 +336,16 @@ export function SearchBar({
 
         {/* Collapsible --foco Secondary Input */}
         {focusVisible && (
-          <div className="mt-2.5 pt-2.5 border-t border-[var(--line)] flex items-center gap-2.5 text-[13px]">
-            <span className="text-[var(--accent)] font-bold shrink-0">
+          <div className="px-5 py-3 border-t border-[var(--line)] bg-[var(--bg-deep)]/40 flex items-center gap-3 text-[13px]">
+            <span className="font-mono-tui text-[12px] text-[var(--accent)] font-medium shrink-0">
               --foco
             </span>
             <input
               type="text"
               value={mustHave}
               onChange={(e) => setMustHave(e.target.value)}
-              placeholder="o que não pode faltar? (ex: exemplos em código, exercícios)"
-              className="w-full bg-transparent text-[14px] text-[var(--fg)] placeholder-[var(--dim)] focus:outline-none"
+              placeholder="O que não pode faltar? (ex: exemplos em código, exercícios)"
+              className="w-full bg-transparent text-[14px] text-[var(--fg)] placeholder-[var(--muted)] focus:outline-none"
               disabled={loading}
             />
             <button
@@ -366,13 +355,13 @@ export function SearchBar({
                 setShowFocus(false);
               }}
               aria-label="Fechar filtro --foco"
-              className="tui-action-dim shrink-0"
+              className="btn-ghost p-1 shrink-0"
             >
-              [×]
+              <X size={15} strokeWidth={1.5} />
             </button>
           </div>
         )}
-      </BoxFrame>
+      </div>
     </form>
   );
 }

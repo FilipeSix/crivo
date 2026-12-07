@@ -41,8 +41,8 @@ export function MaterialCard({
   return (
     <article
       style={{ animationDelay: `${Math.min(index * 28, 350)}ms` }}
-      className={`tui-panel animate-card-boot p-4 flex flex-col justify-between gap-3 transition-colors hover:border-[var(--accent-dim)] ${
-        isSelectedForCompare ? "tui-panel-active" : ""
+      className={`surface-panel rounded-[12px] animate-card-boot p-5 flex flex-col justify-between gap-4 transition-colors hover:border-[var(--line-strong)] ${
+        isSelectedForCompare ? "border-[var(--accent-dim)] bg-[var(--bg-raised)]" : ""
       }`}
     >
       <div className="space-y-2.5">
@@ -66,7 +66,7 @@ export function MaterialCard({
             <button
               type="button"
               onClick={() => onOpenDetail(card)}
-              className="block text-left text-[13px] font-bold text-[var(--fg)] hover:text-[var(--accent)] transition-colors leading-snug cursor-pointer"
+              className="block text-left text-[15px] font-medium text-[var(--fg)] hover:text-[var(--accent)] transition-colors leading-snug cursor-pointer"
             >
               {card.title}
             </button>
@@ -106,7 +106,7 @@ export function MaterialCard({
         )}
 
         {/* Single-line ASCII Quality Strip */}
-        <div className="flex items-center justify-between gap-3 px-2.5 py-1 bg-[var(--bg)] border border-[var(--line)]">
+        <div className="flex items-center justify-between gap-3 px-3 py-2 bg-[var(--bg-deep)] border border-[var(--line)] rounded-[8px]">
           <AsciiBar value={card.score} blocks={10} />
           {card.whyPassed[0] && (
             <span className="text-[12px] text-[var(--dim)] truncate">

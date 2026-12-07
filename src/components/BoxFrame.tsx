@@ -12,10 +12,9 @@ interface BoxFrameProps {
 }
 
 /**
- * Terminal box-drawing panel with title embedded in the top border:
- * ┌─ title ────────────────────── right ─┐
- * │ content                              │
- * └──────────────────────────────────────┘
+ * Modern luxury terminal panel:
+ * Clean hairline container (12px radius, subtle top bevel highlight) with a quiet
+ * monospace header strip replacing heavy retro ASCII `┌─ ─┐` borders.
  */
 export function BoxFrame({
   title,
@@ -26,57 +25,30 @@ export function BoxFrame({
   className = "",
   children,
 }: BoxFrameProps) {
-  const borderColor = active ? "border-[var(--accent)]" : "border-[var(--line)]";
-  const glyphColor = active ? "text-[var(--accent)]" : "text-[var(--line)]";
-  const bgClass = raised ? "bg-[var(--bg-raised)]" : "bg-[var(--bg)]";
+  const surfaceClass = raised ? "surface-panel" : "surface-panel";
+  const borderAccent = active
+    ? "border-[rgba(212,175,99,0.34)]"
+    : "border-[var(--line)]";
 
   return (
-    <div className={`relative ${bgClass} ${className}`}>
-      {/* Top box-drawing border with embedded title */}
-      <div className="flex items-center text-[13px] leading-none select-none">
-        <span aria-hidden="true" className={`${glyphColor} shrink-0`}>
-          ┌─
-        </span>
-        <span className="px-1.5 text-[var(--fg)] font-bold shrink-0">
+    <section
+      className={`relative rounded-[12px] overflow-hidden ${surfaceClass} ${borderAccent} transition-colors duration-200 ${className}`}
+    >
+      <header className="flex items-center justify-between gap-4 px-5 py-3 border-b border-[var(--line)] bg-[rgba(255,255,255,0.015)]">
+        <span className="font-mono-tui text-[12px] font-medium text-[var(--dim)] tracking-[0.01em] shrink-0">
           {typewriterTitle ? (
             <TypewriterText
               text={title}
-              surface={raised ? "raised" : "bg"}
-              durationMs={320}
+              surface="raised"
+              durationMs={280}
             />
           ) : (
             title
           )}
         </span>
-        <span
-          aria-hidden="true"
-          className={`flex-1 border-t ${borderColor} mx-0.5`}
-        />
-        {right && (
-          <>
-            <span className="px-1.5 shrink-0">{right}</span>
-            <span aria-hidden="true" className={`${glyphColor} shrink-0`}>
-              ─
-            </span>
-          </>
-        )}
-        <span aria-hidden="true" className={`${glyphColor} shrink-0`}>
-          ┐
-        </span>
-      </div>
-
-      {/* Side walls & body */}
-      <div className={`border-x ${borderColor} px-4 py-3`}>{children}</div>
-
-      {/* Bottom box-drawing border */}
-      <div
-        aria-hidden="true"
-        className="flex items-center text-[13px] leading-none select-none"
-      >
-        <span className={`${glyphColor} shrink-0`}>└</span>
-        <span className={`flex-1 border-b ${borderColor}`} />
-        <span className={`${glyphColor} shrink-0`}>┘</span>
-      </div>
-    </div>
+        {right && <div className="min-w-0 flex items-center">{right}</div>}
+      </header>
+      <div className="p-5">{children}</div>
+    </section>
   );
 }
