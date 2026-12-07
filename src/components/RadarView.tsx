@@ -3,9 +3,11 @@ import {
   ArrowRight,
   Bookmark,
   BookmarkCheck,
+  CheckCheck,
   ChevronDown,
   ChevronRight,
   ExternalLink,
+  Layers,
   ScanSearch,
   Sparkles,
 } from "lucide-react";
@@ -17,7 +19,10 @@ import {
   type CSSProperties,
   type RefObject,
 } from "react";
+import { canonicalizeUrl } from "../lib/batchUrls";
 import type {
+  BatchInspectRequest,
+  BatchSummaryMeta,
   DifficultyLevel,
   LanguageFilter,
   MaterialCard as MaterialCardModel,
@@ -38,6 +43,8 @@ interface RadarViewProps {
   response: SearchResponse | null;
   error: string | null;
   savedUrls: Set<string>;
+  batchMeta?: BatchSummaryMeta | null;
+  collections?: string[];
   drawerOpen?: boolean;
   searchInputRef?: RefObject<HTMLInputElement | null>;
   onSearch: (req: SearchRequest) => void;
@@ -47,6 +54,11 @@ interface RadarViewProps {
     language: LanguageFilter,
     level: DifficultyLevel
   ) => void;
+  onInspectBatch?: (req: BatchInspectRequest) => void;
+  onSaveBatch?: (
+    cards: MaterialCardModel[],
+    collection: string
+  ) => Promise<void> | void;
   onOpenCard: (card: MaterialCardModel) => void;
   onSaveCard: (card: MaterialCardModel) => void;
   onCompareWithAi: (cards: MaterialCardModel[]) => void;
@@ -58,16 +70,6 @@ const SAMPLE_TOPICS = [
   "banco de dados vetorial na prática",
   "rust async tokio fundamentos",
 ];
-
-function canonicalizeUrl(raw: string): string {
-  try {
-    const u = new URL(raw);
-    u.hash = "";
-    return u.toString().replace(/\/+$/, "").toLowerCase();
-  } catch {
-    return raw.trim().toLowerCase();
-  }
-}
 
 function formatShort(format: MaterialFormat): string {
   switch (format) {
@@ -102,10 +104,14 @@ export function RadarView({
   response,
   error,
   savedUrls,
+  batchMeta = null,
+  collections = [],
   drawerOpen = false,
   searchInputRef,
   onSearch,
   onInspectUrl,
+  onInspectBatch,
+  onSaveBatch,
   onOpenCard,
   onSaveCard,
   onCompareWithAi,
@@ -116,6 +122,8 @@ export function RadarView({
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [scanRunId, setScanRunId] = useState(0);
   const [railOffsetY, setRailOffsetY] = useState(0);
+  const [bulkCollection, setBulkCollection] = useState("Gerais");
+  const [savingBulk, setSavingBulk] = useState(false);
   const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   const approved = response?.approved ?? [];
@@ -127,6 +135,10 @@ export function RadarView({
       setScanRunId((n) => n + 1);
     }
   }, [response]);
+
+  useEffect(() => {
+    setBulkCollection(batchMeta?.suggestedCollection || "Gerais");
+  }, [batchMeta]);
 
   const safeIndex =
     approved.length > 0 ? Math.min(selectedIndex, approved.length - 1) : -1;
@@ -143,6 +155,18 @@ export function RadarView({
 
   function isCardSaved(card: MaterialCardModel): boolean {
     return savedUrls.has(card.url) || savedUrls.has(canonicalizeUrl(card.url));
+  }
+
+  const unsavedApproved = approved.filter((c) => !isCardSaved(c));
+
+  async function handleBulkSave() {
+    if (!onSaveBatch || savingBulk || unsavedApproved.length === 0) return;
+    setSavingBulk(true);
+    try {
+      await onSaveBatch(unsavedApproved, bulkCollection.trim() || "Gerais");
+    } finally {
+      setSavingBulk(false);
+    }
   }
 
   function handleToggleCompare(card: MaterialCardModel) {
@@ -240,6 +264,8 @@ export function RadarView({
           loading={loading}
           hero={isIdleHero}
           suggestions={SAMPLE_TOPICS}
+          savedUrls={savedUrls}
+          collections={collections}
           inputRef={searchInputRef}
           onSearch={(req) => {
             setSelectedCompare([]);
@@ -253,6 +279,16 @@ export function RadarView({
             setSelectedIndex(0);
             onInspectUrl(url, mh, lang, lvl);
           }}
+          onInspectBatch={
+            onInspectBatch
+              ? (req) => {
+                  setSelectedCompare([]);
+                  setShowDiscarded(false);
+                  setSelectedIndex(0);
+                  onInspectBatch(req);
+                }
+              : undefined
+          }
         />
       </div>
 
@@ -386,8 +422,98 @@ export function RadarView({
       {/* Results Area: Side-by-Side Master-Detail Split */}
       {response && (
         <div className="space-y-6">
-          {(scanRunId === 1 && response.discarded.length > 0) ||
-          response.expandedQueries.length > 0 ? (
+          {/* Batch Triage Summary Banner + Inline 1-Click Bulk Save */}
+          {(batchMeta ||
+            (approved.length >= 2 &&
+              unsavedApproved.length > 0 &&
+              onSaveBatch)) && (
+            <div className="surface-panel rounded-[12px] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-[13px]">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[var(--dim)]">
+                {batchMeta ? (
+                  <>
+                    <Layers
+                      size={14}
+                      strokeWidth={1.5}
+                      className="text-[var(--accent)] shrink-0"
+                    />
+                    <span className="font-mono-tui text-[12px] text-[var(--fg)] tabular-nums">
+                      Lote: {batchMeta.inspectedCount}{" "}
+                      {batchMeta.inspectedCount === 1
+                        ? "inspecionado"
+                        : "inspecionados"}
+                    </span>
+                    <span className="font-mono-tui text-[12px] tabular-nums">
+                      · {approved.length}{" "}
+                      {approved.length === 1 ? "aprovado" : "aprovados"} (≥{" "}
+                      {batchMeta.minScore})
+                    </span>
+                    {batchMeta.skippedAlreadySaved > 0 && (
+                      <span className="font-mono-tui text-[12px] tabular-nums text-[var(--muted)]">
+                        · {batchMeta.skippedAlreadySaved} já na Estante
+                      </span>
+                    )}
+                    {batchMeta.autoSavedCount > 0 &&
+                      batchMeta.autoSaveCollection && (
+                        <span className="inline-flex items-center gap-1 font-mono-tui text-[12px] text-[var(--ok)]">
+                          <CheckCheck size={13} strokeWidth={1.5} />
+                          <span>
+                            {batchMeta.autoSavedCount}{" "}
+                            {batchMeta.autoSavedCount === 1
+                              ? "aprovado salvo"
+                              : "aprovados salvos"}{" "}
+                            automaticamente em #{batchMeta.autoSaveCollection}
+                          </span>
+                        </span>
+                      )}
+                  </>
+                ) : (
+                  <span className="text-[12px] text-[var(--dim)]">
+                    Salvar os aprovados desta busca de uma vez na Estante
+                  </span>
+                )}
+              </div>
+
+              {unsavedApproved.length > 0 && onSaveBatch && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    aria-label="Coleção para salvamento em massa"
+                    list="crivo-bulk-collections"
+                    value={bulkCollection}
+                    onChange={(e) => setBulkCollection(e.target.value)}
+                    placeholder="Coleção destino"
+                    className="h-8 w-36 rounded-[6px] border border-[var(--line-strong)] bg-[var(--bg-deep)] px-2.5 text-[12px] text-[var(--fg)] placeholder-[var(--muted)] focus:outline-none focus:border-[var(--accent-dim)]"
+                  />
+                  <datalist id="crivo-bulk-collections">
+                    {collections.map((col) => (
+                      <option key={col} value={col} />
+                    ))}
+                  </datalist>
+                  <button
+                    type="button"
+                    disabled={savingBulk}
+                    onClick={() => void handleBulkSave()}
+                    className="btn-primary h-8 px-3 text-[12px]"
+                  >
+                    <Bookmark size={13} strokeWidth={1.5} />
+                    <span>
+                      {savingBulk
+                        ? "Salvando..."
+                        : `Salvar ${unsavedApproved.length} ${
+                            unsavedApproved.length === 1
+                              ? "aprovado"
+                              : "aprovados"
+                          }`}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {!batchMeta &&
+          ((scanRunId === 1 && response.discarded.length > 0) ||
+            response.expandedQueries.length > 0) ? (
             <div className="flex flex-wrap items-center justify-between gap-3 px-1 text-[12px] text-[var(--muted)]">
               {response.expandedQueries.length > 0 && (
                 <div className="font-mono-tui truncate">

@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import App from "../App";
+import { RadarView } from "../components/RadarView";
 import { SearchBar } from "../components/SearchBar";
 import {
   canonicalizeUrl,
@@ -8,6 +10,29 @@ import {
   MAX_BATCH_FILE_BYTES,
   summarizeBatchInput,
 } from "../lib/batchUrls";
+import * as tauriApi from "../lib/tauri";
+import type {
+  BatchSummaryMeta,
+  MaterialCard,
+  SearchResponse,
+} from "../types/crivo";
+
+vi.mock("../lib/tauri", () => ({
+  searchMaterials: vi.fn(),
+  inspectUrl: vi.fn(),
+  inspectBatch: vi.fn(),
+  listShelf: vi.fn().mockResolvedValue([]),
+  listCollections: vi.fn().mockResolvedValue([]),
+  saveToShelf: vi.fn(),
+  saveBatchToShelf: vi.fn().mockResolvedValue([]),
+  updateShelfItem: vi.fn(),
+  deleteShelfItem: vi.fn(),
+  buildAiPrompt: vi.fn(),
+  saveAiVerdict: vi.fn(),
+  onTelemetry: vi.fn().mockResolvedValue(() => {}),
+  copyToClipboard: vi.fn(),
+  openExternalUrl: vi.fn(),
+}));
 
 describe("Batch URL extraction & SearchBar Lote panel", () => {
   it("extracts Markdown, HTML bookmarks, and bare URLs while preserving balanced parens and ignoring non-HTTP schemes", () => {
@@ -167,5 +192,191 @@ describe("Batch URL extraction & SearchBar Lote panel", () => {
       skipAlreadySaved: true,
       autoSaveCollection: "Rust Async",
     });
+  });
+});
+
+function makeCard(id: string, url: string, title: string, score: number): MaterialCard {
+  return {
+    id,
+    url,
+    title,
+    format: "guide",
+    language: "EN",
+    sourceLabel: "Docs",
+    authorOrChannel: "Official",
+    publishedYear: 2026,
+    estimatedLabel: "15 min",
+    isFree: true,
+    score,
+    breakdown: {
+      coverage: null,
+      density: 84,
+      trust: 88,
+      studyFit: 80,
+      querylessMode: true,
+    },
+    delivers: ["Fundamentos completos"],
+    warnings: [],
+    whyPassed: ["Documentação oficial"],
+    excerpts: [],
+    extractedTextPreview: "Conteúdo técnico completo.",
+  };
+}
+
+describe("RadarView batch summary & bulk-save bar", () => {
+  it("renders batch summary banner including auto-save confirmation", () => {
+    const c1 = makeCard("1", "https://doc.rust-lang.org/book/", "The Rust Book", 92);
+    const response: SearchResponse = {
+      query: "Lote (1 links)",
+      expandedQueries: [c1.url],
+      approved: [c1],
+      discarded: [],
+      warnings: [],
+      elapsedMs: 1400,
+    };
+    const meta: BatchSummaryMeta = {
+      totalExtracted: 3,
+      inspectedCount: 1,
+      skippedDuplicates: 1,
+      skippedAlreadySaved: 2,
+      truncatedCount: 0,
+      minScore: 60,
+      autoSavedCount: 1,
+      autoSaveCollection: "Rust",
+      suggestedCollection: "Rust",
+    };
+
+    render(
+      <RadarView
+        loading={false}
+        events={[]}
+        response={response}
+        error={null}
+        savedUrls={new Set([canonicalizeUrl(c1.url)])}
+        batchMeta={meta}
+        collections={["Rust", "IA"]}
+        onSearch={vi.fn()}
+        onInspectUrl={vi.fn()}
+        onInspectBatch={vi.fn()}
+        onSaveBatch={vi.fn()}
+        onOpenCard={vi.fn()}
+        onSaveCard={vi.fn()}
+        onCompareWithAi={vi.fn()}
+        onOpenExternal={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText(/lote: 1 inspecionado/i)).toBeInTheDocument();
+    expect(screen.getByText(/2 já na Estante/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/1 aprovado salvo automaticamente em #Rust/i)
+    ).toBeInTheDocument();
+  });
+
+  it("bulk-save bar sends only unsaved approved cards to onSaveBatch with chosen collection", async () => {
+    const user = userEvent.setup();
+    const savedCard = makeCard("1", "https://doc.rust-lang.org/book/", "The Rust Book", 92);
+    const unsavedCard = makeCard("2", "https://tokio.rs/tokio/tutorial", "Tokio Tutorial", 86);
+    const onSaveBatch = vi.fn().mockResolvedValue(undefined);
+
+    const response: SearchResponse = {
+      query: "Lote (2 links)",
+      expandedQueries: [savedCard.url, unsavedCard.url],
+      approved: [savedCard, unsavedCard],
+      discarded: [],
+      warnings: [],
+      elapsedMs: 1800,
+    };
+    const meta: BatchSummaryMeta = {
+      totalExtracted: 2,
+      inspectedCount: 2,
+      skippedDuplicates: 0,
+      skippedAlreadySaved: 0,
+      truncatedCount: 0,
+      minScore: 60,
+      autoSavedCount: 0,
+      autoSaveCollection: null,
+      suggestedCollection: "Gerais",
+    };
+
+    render(
+      <RadarView
+        loading={false}
+        events={[]}
+        response={response}
+        error={null}
+        savedUrls={new Set([canonicalizeUrl(savedCard.url)])}
+        batchMeta={meta}
+        collections={["Rust", "Backend"]}
+        onSearch={vi.fn()}
+        onInspectUrl={vi.fn()}
+        onInspectBatch={vi.fn()}
+        onSaveBatch={onSaveBatch}
+        onOpenCard={vi.fn()}
+        onSaveCard={vi.fn()}
+        onCompareWithAi={vi.fn()}
+        onOpenExternal={vi.fn()}
+      />
+    );
+
+    const colInput = screen.getByLabelText(/coleção para salvamento em massa/i);
+    await user.clear(colInput);
+    await user.type(colInput, "Backend");
+
+    await user.click(
+      screen.getByRole("button", { name: /salvar 1 aprovado/i })
+    );
+
+    expect(onSaveBatch).toHaveBeenCalledTimes(1);
+    expect(onSaveBatch).toHaveBeenCalledWith([unsavedCard], "Backend");
+  });
+
+  it("runs Crivo em Lote end-to-end inside App and bulk-saves approved cards", async () => {
+    const user = userEvent.setup();
+    const c1 = makeCard("1", "https://doc.rust-lang.org/book/", "The Rust Book", 94);
+    const c2 = makeCard("2", "https://tokio.rs/tokio/tutorial", "Tokio Tutorial", 85);
+
+    vi.mocked(tauriApi.inspectBatch).mockResolvedValueOnce({
+      response: {
+        query: "Lote (2 links)",
+        expandedQueries: [c1.url, c2.url],
+        approved: [c1, c2],
+        discarded: [],
+        warnings: [],
+        elapsedMs: 1200,
+      },
+      totalExtracted: 2,
+      skippedDuplicates: 0,
+      skippedAlreadySaved: 0,
+      truncatedCount: 0,
+      autoSavedCount: 0,
+      autoSaveCollection: null,
+    });
+    vi.mocked(tauriApi.saveBatchToShelf).mockResolvedValueOnce([]);
+
+    render(<App />);
+
+    const mainInput = screen.getByPlaceholderText(/o que você quer aprender/i);
+    fireEvent.paste(mainInput, {
+      clipboardData: { getData: () => `${c1.url}\n${c2.url}` },
+    });
+
+    await user.click(
+      await screen.findByRole("button", { name: /passar no crivo \(2\)/i })
+    );
+
+    expect(await screen.findByText(/lote: 2 inspecionados/i)).toBeInTheDocument();
+    expect(tauriApi.inspectBatch).toHaveBeenCalledTimes(1);
+
+    await user.click(
+      screen.getByRole("button", { name: /salvar 2 aprovados/i })
+    );
+
+    await waitFor(() => {
+      expect(tauriApi.saveBatchToShelf).toHaveBeenCalledWith([c1, c2], "Gerais");
+    });
+    expect(
+      await screen.findByText(/2 materiais salvos em #Gerais/i)
+    ).toBeInTheDocument();
   });
 });

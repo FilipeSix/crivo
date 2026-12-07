@@ -5,22 +5,27 @@ import { DetailDrawer } from "./components/DetailDrawer";
 import { EstanteView } from "./components/EstanteView";
 import { RadarView } from "./components/RadarView";
 import { Sidebar, type ActiveView } from "./components/Sidebar";
+import { canonicalizeUrl } from "./lib/batchUrls";
 import {
   buildAiPrompt,
   copyToClipboard,
   deleteShelfItem,
+  inspectBatch,
   inspectUrl,
   listCollections,
   listShelf,
   onTelemetry,
   openExternalUrl,
   saveAiVerdict,
+  saveBatchToShelf,
   saveToShelf,
   searchMaterials,
   updateShelfItem,
 } from "./lib/tauri";
 import type {
   AiPromptBundle,
+  BatchInspectRequest,
+  BatchSummaryMeta,
   CollectionSummary,
   DifficultyLevel,
   LanguageFilter,
@@ -32,16 +37,6 @@ import type {
   TelemetryEvent,
 } from "./types/crivo";
 
-function canonicalizeUrl(raw: string): string {
-  try {
-    const u = new URL(raw);
-    u.hash = "";
-    return u.toString().replace(/\/+$/, "").toLowerCase();
-  } catch {
-    return raw.trim().toLowerCase();
-  }
-}
-
 export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>("radar");
   const [renderedView, setRenderedView] = useState<ActiveView>("radar");
@@ -49,6 +44,7 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [events, setEvents] = useState<TelemetryEvent[]>([]);
   const [response, setResponse] = useState<SearchResponse | null>(null);
+  const [batchMeta, setBatchMeta] = useState<BatchSummaryMeta | null>(null);
   const [lastGoal, setLastGoal] = useState("");
   const [drawerGoal, setDrawerGoal] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -178,6 +174,7 @@ export default function App() {
   async function handleSearch(req: SearchRequest) {
     setLoading(true);
     setError(null);
+    setBatchMeta(null);
     setEvents([]);
     setLastGoal(req.mustHave ? `${req.query} (${req.mustHave})` : req.query);
     try {
@@ -198,6 +195,7 @@ export default function App() {
   ) {
     setLoading(true);
     setError(null);
+    setBatchMeta(null);
     setEvents([]);
     setLastGoal(mustHave ?? `Inspeção direta: ${url}`);
     try {
@@ -217,6 +215,64 @@ export default function App() {
       setError(String(err));
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleInspectBatch(req: BatchInspectRequest) {
+    setLoading(true);
+    setError(null);
+    setBatchMeta(null);
+    setEvents([]);
+    setLastGoal(req.mustHave ? `Lote: ${req.mustHave}` : "Crivo em lote");
+    try {
+      const res = await inspectBatch(req);
+      setResponse(res.response);
+      const inspectedCount =
+        res.response.approved.length + res.response.discarded.length;
+      const suggestedCollection =
+        res.autoSaveCollection ||
+        req.autoSaveCollection?.trim() ||
+        req.mustHave?.trim() ||
+        "Gerais";
+      setBatchMeta({
+        totalExtracted: res.totalExtracted,
+        inspectedCount,
+        skippedDuplicates: res.skippedDuplicates,
+        skippedAlreadySaved: res.skippedAlreadySaved,
+        truncatedCount: res.truncatedCount,
+        minScore: req.minScore,
+        autoSavedCount: res.autoSavedCount,
+        autoSaveCollection: res.autoSaveCollection,
+        suggestedCollection,
+      });
+      if (res.autoSavedCount > 0 && res.autoSaveCollection) {
+        await refreshShelf();
+        showToast(
+          `${res.autoSavedCount} ${
+            res.autoSavedCount === 1 ? "material salvo" : "materiais salvos"
+          } em #${res.autoSaveCollection}`
+        );
+      }
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSaveBatch(cards: MaterialCard[], collection = "Gerais") {
+    if (cards.length === 0) return;
+    const col = collection.trim() || "Gerais";
+    try {
+      await saveBatchToShelf(cards, col);
+      await refreshShelf();
+      showToast(
+        `${cards.length} ${
+          cards.length === 1 ? "material salvo" : "materiais salvos"
+        } em #${col}`
+      );
+    } catch (err) {
+      showToast(`Erro ao salvar lote: ${String(err)}`);
     }
   }
 
@@ -319,10 +375,14 @@ export default function App() {
               response={response}
               error={error}
               savedUrls={savedUrls}
+              batchMeta={batchMeta}
+              collections={collections.map((c) => c.name)}
               drawerOpen={Boolean(drawerCard || (compareCards?.length ?? 0) >= 2)}
               searchInputRef={searchInputRef}
               onSearch={handleSearch}
               onInspectUrl={handleInspectUrl}
+              onInspectBatch={handleInspectBatch}
+              onSaveBatch={handleSaveBatch}
               onOpenCard={(card) => {
                 setCompareCards(undefined);
                 setDrawerGoal(lastGoal);
