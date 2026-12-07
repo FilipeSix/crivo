@@ -93,10 +93,11 @@ function computeFlightPath(
   p1: { x: number; y: number };
   p2: { x: number; y: number };
 } {
-  const leftEdge = Math.min(width * 0.24, SIDEBAR_W + 170);
-  const rightEdge = Math.max(leftEdge + 160, width - 190);
-  const topY = Math.max(135, height * 0.22);
-  const bottomY = Math.max(topY + 120, height - 155);
+  const halfArtX = Math.min(255, Math.max(165, (width - SIDEBAR_W) * 0.22));
+  const leftEdge = Math.min(width * 0.32, SIDEBAR_W + halfArtX);
+  const rightEdge = Math.max(leftEdge + 120, width - halfArtX);
+  const topY = Math.max(175, height * 0.25);
+  const bottomY = Math.max(topY + 120, height - 185);
 
   if (corner === "bottom-right") {
     return {

@@ -17,7 +17,6 @@ import type {
 } from "../types/crivo";
 import { AsciiBar } from "./AsciiBar";
 import { BoxFrame } from "./BoxFrame";
-import { EditorGutter } from "./EditorGutter";
 import { SearchBar } from "./SearchBar";
 import { TelemetryConsole } from "./TelemetryConsole";
 
@@ -195,7 +194,6 @@ export function RadarView({
           : "animate-header-settle pt-6 space-y-4 pb-20"
       }
     >
-      {isIdleHero && <EditorGutter />}
       {isIdleHero && (
         <header data-protect-rect className="space-y-2">
           <h1
