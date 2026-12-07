@@ -228,6 +228,30 @@ pub struct AiPromptBundle {
     pub truncated: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchInspectRequest {
+    pub raw_input: String,
+    pub must_have: Option<String>,
+    pub language: LanguageFilter,
+    pub level: DifficultyLevel,
+    pub min_score: u8,
+    pub skip_already_saved: bool,
+    pub auto_save_collection: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchInspectResponse {
+    pub response: SearchResponse,
+    pub total_extracted: usize,
+    pub skipped_duplicates: usize,
+    pub skipped_already_saved: usize,
+    pub truncated_count: usize,
+    pub auto_saved_count: usize,
+    pub auto_save_collection: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,5 +302,46 @@ mod tests {
         let card_json = serde_json::to_string(&card).unwrap();
         assert!(card_json.contains("\"estimatedLabel\":\"12 min\""));
         assert!(card_json.contains("\"querylessMode\":false"));
+    }
+
+    #[test]
+    fn batch_models_serialize_camel_case() {
+        let req = BatchInspectRequest {
+            raw_input: "https://example.com/a\nhttps://example.com/b".into(),
+            must_have: Some("rust".into()),
+            language: LanguageFilter::Both,
+            level: DifficultyLevel::Any,
+            min_score: 60,
+            skip_already_saved: true,
+            auto_save_collection: Some("Rust".into()),
+        };
+        let req_json = serde_json::to_string(&req).unwrap();
+        assert!(req_json.contains("\"rawInput\":"));
+        assert!(req_json.contains("\"minScore\":60"));
+        assert!(req_json.contains("\"skipAlreadySaved\":true"));
+        assert!(req_json.contains("\"autoSaveCollection\":\"Rust\""));
+
+        let res = BatchInspectResponse {
+            response: SearchResponse {
+                query: "Lote (2 links)".into(),
+                expanded_queries: vec![],
+                approved: vec![],
+                discarded: vec![],
+                warnings: vec![],
+                elapsed_ms: 420,
+            },
+            total_extracted: 2,
+            skipped_duplicates: 1,
+            skipped_already_saved: 0,
+            truncated_count: 0,
+            auto_saved_count: 1,
+            auto_save_collection: Some("Rust".into()),
+        };
+        let res_json = serde_json::to_string(&res).unwrap();
+        assert!(res_json.contains("\"totalExtracted\":2"));
+        assert!(res_json.contains("\"skippedDuplicates\":1"));
+        assert!(res_json.contains("\"skippedAlreadySaved\":0"));
+        assert!(res_json.contains("\"truncatedCount\":0"));
+        assert!(res_json.contains("\"autoSavedCount\":1"));
     }
 }
