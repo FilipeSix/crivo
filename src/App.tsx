@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AmbientCanvas } from "./components/AmbientCanvas";
+import { BootSplash } from "./components/BootSplash";
 import { DetailDrawer } from "./components/DetailDrawer";
 import { EstanteView } from "./components/EstanteView";
 import { RadarView } from "./components/RadarView";
@@ -285,6 +286,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex bg-[var(--bg)] text-[var(--fg)] relative">
+      <BootSplash />
       <AmbientCanvas
         hasResults={hasResultsOnScreen}
         searching={loading}

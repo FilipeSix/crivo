@@ -304,6 +304,87 @@
   color: var(--accent);
 }
 
+@keyframes bootStrokeDraw {
+  0% {
+    stroke-dashoffset: var(--dash-len, 180);
+    opacity: 0.25;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes bootEyeIgnite {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes bootLineIn {
+  0% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes bootScanSweep {
+  0% {
+    opacity: 0;
+    transform: translateY(0vh);
+  }
+  15% {
+    opacity: 0.7;
+  }
+  85% {
+    opacity: 0.5;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(100vh);
+  }
+}
+
+.boot-stroke {
+  stroke-dasharray: var(--dash-len, 180);
+  stroke-dashoffset: var(--dash-len, 180);
+  animation: bootStrokeDraw var(--draw-ms, 420ms) var(--ease) var(--draw-delay, 0ms) forwards;
+}
+
+.boot-eye-ignite {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  animation: bootEyeIgnite 240ms var(--ease) 340ms forwards;
+}
+
+.boot-line-in {
+  animation: bootLineIn 200ms var(--ease) both;
+}
+
+.boot-exit {
+  opacity: 0;
+  transform: scale(1.015);
+  transition: opacity 340ms var(--ease), transform 340ms var(--ease);
+}
+
+.boot-scan-sweep {
+  animation: bootScanSweep 360ms var(--ease) forwards;
+}
+
 .animate-drawer-in {
   animation: drawerSlideIn 220ms var(--ease) both;
 }
@@ -341,7 +422,11 @@
   .animate-list-scan,
   .animate-hero-item,
   .animate-header-settle,
-  .animate-drawer-in {
+  .animate-drawer-in,
+  .boot-stroke,
+  .boot-eye-ignite,
+  .boot-line-in,
+  .boot-scan-sweep {
     animation: none !important;
   }
   .animate-type-cover,

@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { BootSplash } from "../components/BootSplash";
 import { EstanteView } from "../components/EstanteView";
 import type { CollectionSummary, ShelfItem } from "../types/crivo";
 
@@ -164,5 +165,26 @@ describe("EstanteView & App", () => {
     const sidebarHead = screen.getByTestId("sidebar-harpy-head");
     expect(sidebarHead.tagName.toLowerCase()).toBe("svg");
     expect(sidebarHead).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("renders BootSplash progression and skips immediately on click or keypress", () => {
+    vi.useFakeTimers();
+    try {
+      const onDone = vi.fn();
+      render(<BootSplash forceShow onDone={onDone} />);
+
+      expect(screen.getByTestId("boot-splash")).toBeInTheDocument();
+
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      expect(screen.getByText(/sqlite local montado/i)).toBeInTheDocument();
+
+      fireEvent.keyDown(window, { key: "Enter" });
+      expect(screen.queryByTestId("boot-splash")).not.toBeInTheDocument();
+      expect(onDone).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
