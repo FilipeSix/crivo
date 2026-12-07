@@ -1,20 +1,29 @@
-use std::time::Instant;
+use std::collections::HashSet;
+use std::future::Future;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+use futures::future::join_all;
 use tauri::{AppHandle, Emitter, State};
+use tokio::sync::Semaphore;
+use url::Url;
 
 use crate::ai_bridge;
+use crate::batch::{infer_format_from_url, prepare_batch_urls, BATCH_CONCURRENCY};
 use crate::db::Database;
 use crate::models::{
-    AiPromptBundle, CollectionSummary, DifficultyLevel, LanguageFilter, MaterialCard,
-    SearchRequest, SearchResponse, ShelfItem, ShelfStatus, TelemetryEvent, TelemetryStatus,
+    AiPromptBundle, BatchInspectRequest, BatchInspectResponse, CollectionSummary, DifficultyLevel,
+    DiscardedMaterial, InspectedContent, LanguageFilter, MaterialCard, RawCandidate, SearchRequest,
+    SearchResponse, ShelfItem, ShelfStatus, TelemetryEvent, TelemetryStatus,
 };
 use crate::query::{build_study_search_query, parse_user_query};
 use crate::scoring::{
-    diversify_ranked_cards, score_candidate_with_context, score_direct_url, ScoreOutcome,
-    SearchScoringContext,
+    diversify_ranked_cards, score_batch_url, score_candidate_with_context, score_direct_url,
+    ScoreOutcome, SearchScoringContext,
 };
 use crate::sources::{
-    default_adapters, inspect_single_url, now_ms, run_search_pipeline, SearchQuerySet,
+    default_adapters, inspect_single_url, now_ms, run_search_pipeline, SearchQuerySet, SourceError,
 };
 use crate::text::{build_concept_groups, expand_bilingual_query};
 
@@ -395,6 +404,317 @@ pub fn save_ai_verdict(
         .map_err(|e| e.to_string())
 }
 
+fn short_host(url_str: &str) -> String {
+    Url::parse(url_str)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string()))
+        .unwrap_or_else(|| "link".into())
+}
+
+async fn run_batch_inspection<F, Fut, E>(
+    urls: Vec<String>,
+    must_have: Option<String>,
+    language: LanguageFilter,
+    level: DifficultyLevel,
+    min_score: u8,
+    inspect_fn: F,
+    emit: E,
+) -> (Vec<MaterialCard>, Vec<DiscardedMaterial>)
+where
+    F: Fn(String) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<(RawCandidate, InspectedContent), SourceError>> + Send + 'static,
+    E: Fn(TelemetryEvent) + Send + Sync + 'static,
+{
+    let total = urls.len();
+    if total == 0 {
+        return (vec![], vec![]);
+    }
+
+    let emit = Arc::new(emit);
+    let inspect_fn = Arc::new(inspect_fn);
+    let sem = Arc::new(Semaphore::new(BATCH_CONCURRENCY));
+    let done = Arc::new(AtomicUsize::new(0));
+    let must_have = Arc::new(must_have);
+
+    emit(TelemetryEvent {
+        source_id: "batch-triage".into(),
+        status: TelemetryStatus::Scan,
+        message: format!(
+            "preparando {} {} para triagem",
+            total,
+            if total == 1 { "link" } else { "links" }
+        ),
+        progress: 10,
+        timestamp_ms: now_ms(),
+    });
+
+    let tasks = urls.into_iter().map(|url| {
+        let sem = sem.clone();
+        let emit = emit.clone();
+        let inspect_fn = inspect_fn.clone();
+        let done = done.clone();
+        let must_have = must_have.clone();
+        async move {
+            let _permit = sem.acquire_owned().await.ok();
+            let host = short_host(&url);
+
+            let outcome = match inspect_fn(url.clone()).await {
+                Ok((cand, content)) => {
+                    let scored = score_batch_url(
+                        &cand,
+                        &content,
+                        must_have.as_deref(),
+                        language,
+                        level,
+                        min_score,
+                    );
+                    let title_short: String = cand.title.chars().take(42).collect();
+                    let finished = done.fetch_add(1, Ordering::SeqCst) + 1;
+                    let progress = (15 + ((finished * 80) / total.max(1))).min(95) as u8;
+                    emit(TelemetryEvent {
+                        source_id: "batch-triage".into(),
+                        status: TelemetryStatus::Parse,
+                        message: format!("inspecionado ({}/{}): {}", finished, total, title_short),
+                        progress,
+                        timestamp_ms: now_ms(),
+                    });
+                    scored
+                }
+                Err(err) => {
+                    let reason = match err {
+                        SourceError::Timeout => "Timeout ao inspecionar a URL (10s)".to_string(),
+                        other => format!("Não foi possível acessar a URL ({})", other),
+                    };
+                    let finished = done.fetch_add(1, Ordering::SeqCst) + 1;
+                    let progress = (15 + ((finished * 80) / total.max(1))).min(95) as u8;
+                    emit(TelemetryEvent {
+                        source_id: "batch-triage".into(),
+                        status: TelemetryStatus::Warn,
+                        message: format!("falha ({}/{}): {}", finished, total, host),
+                        progress,
+                        timestamp_ms: now_ms(),
+                    });
+                    ScoreOutcome::Discarded(DiscardedMaterial {
+                        url: url.clone(),
+                        title: url.clone(),
+                        format: infer_format_from_url(&url),
+                        source_label: host,
+                        score: 0,
+                        reason,
+                    })
+                }
+            };
+            outcome
+        }
+    });
+
+    let outcomes = join_all(tasks).await;
+    let mut approved = Vec::new();
+    let mut discarded = Vec::new();
+    for out in outcomes {
+        match out {
+            ScoreOutcome::Approved(card) => approved.push(card),
+            ScoreOutcome::Discarded(d) => discarded.push(d),
+        }
+    }
+
+    approved.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| b.breakdown.trust.cmp(&a.breakdown.trust))
+    });
+    discarded.sort_by(|a, b| b.score.cmp(&a.score));
+
+    (approved, discarded)
+}
+
+#[tauri::command]
+pub async fn inspect_batch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: BatchInspectRequest,
+) -> Result<BatchInspectResponse, String> {
+    let start = Instant::now();
+    let saved_canons = if request.skip_already_saved {
+        state
+            .db
+            .list_canonical_urls()
+            .map_err(|e| e.to_string())?
+    } else {
+        HashSet::new()
+    };
+
+    let prep = prepare_batch_urls(&request.raw_input, &saved_canons, request.skip_already_saved);
+    if prep.total_extracted == 0 {
+        return Err("Nenhum link http:// ou https:// válido encontrado.".into());
+    }
+
+    let mut warnings = Vec::new();
+    if prep.skipped_already_saved > 0 {
+        warnings.push(format!(
+            "{} {} já na Estante {}",
+            prep.skipped_already_saved,
+            if prep.skipped_already_saved == 1 {
+                "link"
+            } else {
+                "links"
+            },
+            if prep.skipped_already_saved == 1 {
+                "foi pulado."
+            } else {
+                "foram pulados."
+            }
+        ));
+    }
+    if prep.truncated_count > 0 {
+        warnings.push(format!(
+            "Limite de 30 links por rodada aplicado: {} links restantes ficam para a próxima onda.",
+            prep.truncated_count
+        ));
+    }
+
+    let focus_label = request
+        .must_have
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let query_label = match focus_label {
+        Some(f) => format!("Lote: {} ({} links)", f, prep.urls_to_inspect.len()),
+        None => format!("Lote ({} links)", prep.urls_to_inspect.len()),
+    };
+
+    if prep.urls_to_inspect.is_empty() {
+        let elapsed_ms = start.elapsed().as_millis() as u64;
+        emit_telemetry(
+            &app,
+            TelemetryEvent {
+                source_id: "batch-triage".into(),
+                status: TelemetryStatus::Ok,
+                message: format!(
+                    "todos os {} links já estavam salvos na Estante",
+                    prep.total_extracted
+                ),
+                progress: 100,
+                timestamp_ms: now_ms(),
+            },
+        );
+        return Ok(BatchInspectResponse {
+            response: SearchResponse {
+                query: format!("Lote ({} links)", prep.total_extracted),
+                expanded_queries: vec![],
+                approved: vec![],
+                discarded: vec![],
+                warnings: vec![format!(
+                    "Todos os {} links deste lote já estão salvos na sua Estante.",
+                    prep.total_extracted
+                )],
+                elapsed_ms,
+            },
+            total_extracted: prep.total_extracted,
+            skipped_duplicates: prep.skipped_duplicates,
+            skipped_already_saved: prep.skipped_already_saved,
+            truncated_count: prep.truncated_count,
+            auto_saved_count: 0,
+            auto_save_collection: None,
+        });
+    }
+
+    let client = state.client.clone();
+    let app_clone = app.clone();
+    let (approved, discarded) = run_batch_inspection(
+        prep.urls_to_inspect.clone(),
+        request.must_have.clone(),
+        request.language,
+        request.level,
+        request.min_score.min(100),
+        move |url: String| {
+            let client = client.clone();
+            async move {
+                match tokio::time::timeout(
+                    Duration::from_secs(10),
+                    inspect_single_url(&url, &client),
+                )
+                .await
+                {
+                    Ok(res) => res,
+                    Err(_) => Err(SourceError::Timeout),
+                }
+            }
+        },
+        move |ev| emit_telemetry(&app_clone, ev),
+    )
+    .await;
+
+    let elapsed_ms = start.elapsed().as_millis() as u64;
+    emit_telemetry(
+        &app,
+        TelemetryEvent {
+            source_id: "batch-triage".into(),
+            status: TelemetryStatus::Ok,
+            message: format!(
+                "{} aprovados · {} descartados em {:.1}s",
+                approved.len(),
+                discarded.len(),
+                elapsed_ms as f64 / 1000.0
+            ),
+            progress: 100,
+            timestamp_ms: now_ms(),
+        },
+    );
+
+    let mut auto_saved_count = 0usize;
+    let mut used_collection: Option<String> = None;
+    if let Some(col) = request
+        .auto_save_collection
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if !approved.is_empty() {
+            let (_, newly_inserted) = state
+                .db
+                .save_materials_batch(&approved, col)
+                .map_err(|e| e.to_string())?;
+            auto_saved_count = newly_inserted;
+            used_collection = Some(col.to_string());
+        }
+    }
+
+    Ok(BatchInspectResponse {
+        response: SearchResponse {
+            query: query_label,
+            expanded_queries: prep.urls_to_inspect,
+            approved,
+            discarded,
+            warnings,
+            elapsed_ms,
+        },
+        total_extracted: prep.total_extracted,
+        skipped_duplicates: prep.skipped_duplicates,
+        skipped_already_saved: prep.skipped_already_saved,
+        truncated_count: prep.truncated_count,
+        auto_saved_count,
+        auto_save_collection: used_collection,
+    })
+}
+
+#[tauri::command]
+pub fn save_batch_to_shelf(
+    state: State<'_, AppState>,
+    cards: Vec<MaterialCard>,
+    collection: String,
+) -> Result<Vec<ShelfItem>, String> {
+    if cards.is_empty() {
+        return Ok(vec![]);
+    }
+    let (items, _) = state
+        .db
+        .save_materials_batch(&cards, &collection)
+        .map_err(|e| e.to_string())?;
+    Ok(items)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -549,5 +869,107 @@ mod tests {
             !r3.approved.iter().any(|c| c.url.contains("github.com") || c.url.contains("arxiv.org")),
             "non-tech finance query must not return GitHub/arXiv"
         );
+    }
+
+    #[tokio::test]
+    async fn batch_orchestrator_handles_mixed_approved_discarded_and_errors() {
+        use crate::models::MaterialFormat;
+        use std::sync::Mutex;
+
+        let urls = vec![
+            "https://docs.rs/tokio/guide".to_string(),
+            "https://thin.example.org/stub".to_string(),
+            "https://slow.example.org/hang".to_string(),
+        ];
+        let captured = Arc::new(Mutex::new(Vec::<TelemetryEvent>::new()));
+        let captured_c = captured.clone();
+
+        let (approved, discarded) = run_batch_inspection(
+            urls,
+            None,
+            LanguageFilter::Both,
+            DifficultyLevel::Any,
+            60,
+            |url: String| async move {
+                if url.contains("slow.example.org") {
+                    return Err(SourceError::Timeout);
+                }
+                if url.contains("thin.example.org") {
+                    let cand = RawCandidate {
+                        url: url.clone(),
+                        title: "SHOCkING SECRETS!!! CLICK HERE!!!".into(),
+                        source_id: "direct-url".into(),
+                        source_label: "thin.example.org".into(),
+                        format: MaterialFormat::Guide,
+                        author_or_channel: None,
+                        published_year: None,
+                        language_hint: Some("EN".into()),
+                        snippet: "Short".into(),
+                        duration_minutes: Some(1),
+                        pages_estimate: None,
+                        engagement_signal: None,
+                        is_free: true,
+                        extra_url: None,
+                    };
+                    let content = InspectedContent {
+                        body_text: "Tiny stub.".into(),
+                        headings: vec![],
+                        code_blocks: 0,
+                        has_transcript: false,
+                        detected_language: "EN".into(),
+                        estimated_minutes: Some(1),
+                        extraction_warnings: vec![],
+                    };
+                    return Ok((cand, content));
+                }
+                let cand = RawCandidate {
+                    url: url.clone(),
+                    title: "Tokio Async Guide in Rust".into(),
+                    source_id: "direct-url".into(),
+                    source_label: "Docs".into(),
+                    format: MaterialFormat::Guide,
+                    author_or_channel: Some("Tokio Team".into()),
+                    published_year: Some(2026),
+                    language_hint: Some("EN".into()),
+                    snippet: "Complete async guide".into(),
+                    duration_minutes: Some(15),
+                    pages_estimate: None,
+                    engagement_signal: Some(500),
+                    is_free: true,
+                    extra_url: None,
+                };
+                let content = InspectedContent {
+                    body_text: "Tokio provides an asynchronous runtime for writing reliable network applications in Rust with tasks, channels, streams, and structured concurrency examples. ".repeat(14),
+                    headings: vec!["Runtime".into(), "Tasks".into(), "Channels".into(), "Select".into()],
+                    code_blocks: 4,
+                    has_transcript: false,
+                    detected_language: "EN".into(),
+                    estimated_minutes: Some(15),
+                    extraction_warnings: vec![],
+                };
+                Ok((cand, content))
+            },
+            move |ev| {
+                captured_c.lock().unwrap().push(ev);
+            },
+        )
+        .await;
+
+        assert_eq!(approved.len(), 1);
+        assert_eq!(approved[0].title, "Tokio Async Guide in Rust");
+        assert_eq!(discarded.len(), 2);
+        assert!(discarded.iter().any(|d| d.reason.to_lowercase().contains("timeout")));
+        assert!(discarded.iter().any(|d| d.reason.contains("abaixo do corte mínimo (60)")));
+
+        let events = captured.lock().unwrap();
+        assert!(events.iter().all(|e| e.source_id == "batch-triage"));
+        assert!(!events.is_empty());
+    }
+
+    #[test]
+    fn batch_validation_rejects_empty_url_input() {
+        let prep = prepare_batch_urls("texto solto sem nenhum link valido", &HashSet::new(), true);
+        assert_eq!(prep.total_extracted, 0);
+        assert!(prep.urls_to_inspect.is_empty());
     }
 }

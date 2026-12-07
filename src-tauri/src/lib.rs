@@ -37,9 +37,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::search_materials,
             commands::inspect_url,
+            commands::inspect_batch,
             commands::list_shelf,
             commands::list_collections,
             commands::save_to_shelf,
+            commands::save_batch_to_shelf,
             commands::update_shelf_item,
             commands::delete_shelf_item,
             commands::build_ai_prompt,
