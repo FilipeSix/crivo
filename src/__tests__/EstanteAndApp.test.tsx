@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import App from "../App";
@@ -167,18 +167,15 @@ describe("EstanteView & App", () => {
     expect(sidebarHead).toHaveAttribute("aria-hidden", "true");
   });
 
-  it("renders BootSplash progression and skips immediately on click or keypress", () => {
+  it("renders Harpy eyes awakening BootSplash and skips immediately on keypress", () => {
     vi.useFakeTimers();
     try {
       const onDone = vi.fn();
       render(<BootSplash forceShow onDone={onDone} />);
 
       expect(screen.getByTestId("boot-splash")).toBeInTheDocument();
-
-      act(() => {
-        vi.advanceTimersByTime(600);
-      });
-      expect(screen.getByText(/sqlite local montado/i)).toBeInTheDocument();
+      expect(screen.getByTestId("boot-harpy-eyes")).toBeInTheDocument();
+      expect(screen.getByText("crivo")).toBeInTheDocument();
 
       fireEvent.keyDown(window, { key: "Enter" });
       expect(screen.queryByTestId("boot-splash")).not.toBeInTheDocument();

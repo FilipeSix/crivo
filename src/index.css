@@ -304,36 +304,93 @@
   color: var(--accent);
 }
 
-@keyframes bootStrokeDraw {
+@keyframes bootLidTop {
   0% {
-    stroke-dashoffset: var(--dash-len, 180);
-    opacity: 0.25;
+    transform: translateY(0px);
+  }
+  18% {
+    transform: translateY(-2px);
   }
   100% {
-    stroke-dashoffset: 0;
+    transform: translateY(-42px);
+  }
+}
+
+@keyframes bootLidBottom {
+  0% {
+    transform: translateY(0px);
+  }
+  18% {
+    transform: translateY(2px);
+  }
+  100% {
+    transform: translateY(42px);
+  }
+}
+
+@keyframes bootPupilFocus {
+  0% {
+    transform: scale(1.45);
+    opacity: 0.6;
+  }
+  55% {
+    transform: scale(0.82);
+    opacity: 1;
+  }
+  78% {
+    transform: scale(0.95);
+  }
+  100% {
+    transform: scale(0.86);
     opacity: 1;
   }
 }
 
-@keyframes bootEyeIgnite {
+@keyframes bootGazeFlare {
   0% {
     opacity: 0;
-    transform: scale(0.4);
+    transform: scaleX(0.05);
   }
-  70% {
-    opacity: 1;
-    transform: scale(1.18);
+  30% {
+    opacity: 0.95;
+    transform: scaleX(1);
   }
   100% {
-    opacity: 1;
-    transform: scale(1);
+    opacity: 0;
+    transform: scaleX(1.35);
   }
 }
 
-@keyframes bootLineIn {
+@keyframes bootShockwave {
   0% {
     opacity: 0;
-    transform: translateY(4px);
+    transform: scale(0.25);
+  }
+  18% {
+    opacity: 0.65;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(3.6);
+  }
+}
+
+@keyframes bootFaceShadow {
+  0% {
+    opacity: 0;
+  }
+  40% {
+    opacity: 0.55;
+  }
+  100% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes bootTitleReveal {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
   }
   100% {
     opacity: 1;
@@ -341,48 +398,52 @@
   }
 }
 
-@keyframes bootScanSweep {
-  0% {
-    opacity: 0;
-    transform: translateY(0vh);
-  }
-  15% {
-    opacity: 0.7;
-  }
-  85% {
-    opacity: 0.5;
-  }
-  100% {
-    opacity: 0;
-    transform: translateY(100vh);
-  }
+.boot-lid-top {
+  animation: bootLidTop 560ms var(--ease) 160ms forwards;
 }
 
-.boot-stroke {
-  stroke-dasharray: var(--dash-len, 180);
-  stroke-dashoffset: var(--dash-len, 180);
-  animation: bootStrokeDraw var(--draw-ms, 420ms) var(--ease) var(--draw-delay, 0ms) forwards;
+.boot-lid-bottom {
+  animation: bootLidBottom 560ms var(--ease) 160ms forwards;
 }
 
-.boot-eye-ignite {
+.boot-pupil {
   transform-box: fill-box;
   transform-origin: center;
-  opacity: 0;
-  animation: bootEyeIgnite 240ms var(--ease) 340ms forwards;
+  animation: bootPupilFocus 520ms var(--ease) 360ms both;
 }
 
-.boot-line-in {
-  animation: bootLineIn 200ms var(--ease) both;
+.boot-gaze-flare {
+  transform-origin: center;
+  opacity: 0;
+  animation: bootGazeFlare 480ms var(--ease) 680ms forwards;
+}
+
+.boot-shockwave-1 {
+  transform-origin: center;
+  opacity: 0;
+  animation: bootShockwave 820ms var(--ease) 690ms forwards;
+}
+
+.boot-shockwave-2 {
+  transform-origin: center;
+  opacity: 0;
+  animation: bootShockwave 880ms var(--ease) 820ms forwards;
+}
+
+.boot-face-shadow {
+  opacity: 0;
+  animation: bootFaceShadow 650ms var(--ease) 240ms forwards;
+}
+
+.boot-title-reveal {
+  opacity: 0;
+  animation: bootTitleReveal 340ms var(--ease) 620ms forwards;
 }
 
 .boot-exit {
   opacity: 0;
-  transform: scale(1.015);
-  transition: opacity 340ms var(--ease), transform 340ms var(--ease);
-}
-
-.boot-scan-sweep {
-  animation: bootScanSweep 360ms var(--ease) forwards;
+  transform: scale(1.03);
+  transition: opacity 420ms var(--ease), transform 420ms var(--ease);
 }
 
 .animate-drawer-in {
@@ -423,10 +484,14 @@
   .animate-hero-item,
   .animate-header-settle,
   .animate-drawer-in,
-  .boot-stroke,
-  .boot-eye-ignite,
-  .boot-line-in,
-  .boot-scan-sweep {
+  .boot-lid-top,
+  .boot-lid-bottom,
+  .boot-pupil,
+  .boot-gaze-flare,
+  .boot-shockwave-1,
+  .boot-shockwave-2,
+  .boot-face-shadow,
+  .boot-title-reveal {
     animation: none !important;
   }
   .animate-type-cover,
