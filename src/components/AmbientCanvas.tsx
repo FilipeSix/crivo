@@ -4,7 +4,9 @@ import { HarpyEngine } from "../lib/harpyEngine";
 interface AmbientParticle {
   x: number;
   y: number;
+  vx: number;
   vy: number;
+  baseVy: number;
   phase: number;
   amp: number;
   alpha: number;
@@ -95,10 +97,13 @@ function buildStaticCache(
 function createParticles(width: number, height: number): AmbientParticle[] {
   const list: AmbientParticle[] = [];
   for (let i = 0; i < PARTICLE_COUNT; i++) {
+    const baseVy = 10 + Math.random() * 15; // 10-25 px/s
     list.push({
       x: Math.random() * Math.max(width, 320),
       y: Math.random() * Math.max(height, 240),
-      vy: 10 + Math.random() * 15, // 10-25 px/s
+      vx: 0,
+      vy: baseVy,
+      baseVy,
       phase: Math.random() * Math.PI * 2,
       amp: 4 + Math.random() * 10,
       alpha: 0.06 + Math.random() * 0.09, // 0.06-0.15
@@ -215,12 +220,21 @@ export function AmbientCanvas({
         context.textBaseline = "middle";
 
         const dtSec = Math.min(dt, 100) / 1000;
+        const damp = Math.exp(-dtSec * 2.5);
         for (const p of particles) {
+          p.x += p.vx * dtSec;
           p.y += p.vy * dtSec;
+          // Smoothly settle shockwave impulses back to calm sieve fall
+          p.vx *= damp;
+          p.vy += (p.baseVy - p.vy) * (1 - damp);
           if (p.y > height + 10) {
             p.y = -10;
             p.x = Math.random() * width;
+            p.vx = 0;
+            p.vy = p.baseVy;
           }
+          if (p.x < -10) p.x = width + 10;
+          else if (p.x > width + 10) p.x = -10;
           const swayX = p.x + Math.sin(now * 0.0007 + p.phase) * p.amp;
           context.globalAlpha = Math.min(0.15, p.alpha) * ambientScale;
           context.fillText(p.ch, swayX, p.y);
@@ -264,7 +278,7 @@ export function AmbientCanvas({
         }
       }
 
-      // Draw animated Harpy Eagle on the same single 30fps canvas
+      // Draw living Harpy sentinel & background talon-tear rifts on the same 60fps canvas
       harpy.draw(
         context,
         width,
@@ -272,7 +286,8 @@ export function AmbientCanvas({
         now,
         dt,
         hasResultsRef.current,
-        reducedMotion
+        reducedMotion,
+        particles
       );
 
       // Optional external draw hook

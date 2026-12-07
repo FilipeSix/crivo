@@ -2,12 +2,9 @@ import {
   buildAllHarpyPoses,
   DISSOLVE_RAMP,
   MATERIALIZE_RAMP,
-  mirrorBrailleChar,
   type HarpyPose,
   type RasterizedPose,
 } from "./harpyArt";
-
-export type PerchCorner = "bottom-right" | "bottom-left" | "top-right";
 
 interface Rect {
   left: number;
@@ -21,7 +18,33 @@ interface Pt {
   y: number;
 }
 
-interface LooseParticle {
+export interface ShockwaveParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+}
+
+interface SlashTrack {
+  /** Start, curve control, and end points of one claw arc */
+  p0: Pt;
+  p1: Pt;
+  p2: Pt;
+  /** Maximum rift width in px at center of tear */
+  maxWidth: number;
+  /** Stagger delay in ms relative to slash trigger */
+  staggerMs: number;
+  /** Last progress u where sparks/shockwave were emitted */
+  lastEmitU: number;
+}
+
+interface TearEvent {
+  startedAt: number;
+  slashes: SlashTrack[];
+  zone: "right-diag" | "upper-sweep" | "left-diag";
+}
+
+interface RiftShard {
   x: number;
   y: number;
   vx: number;
@@ -33,57 +56,10 @@ interface LooseParticle {
   accent: boolean;
 }
 
-interface DissolveCell {
-  ch: string;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  delay: number;
-  state: "waiting" | "dying" | "dead";
-  t: number;
-  lifeMs: number;
-  baseAlpha: number;
-  spark: boolean;
-}
-
-interface CycleState {
-  mode: "full" | "flyby";
-  startedAt: number;
-  corner: PerchCorner;
-  p0: Pt;
-  p1: Pt;
-  p2: Pt;
-  p3: Pt;
-  flapPhase: number;
-  currentTilt: number;
-  dissolveStarted: boolean;
-  lastTrailAt: number;
-  lastFeatherAt: number;
-}
-
-interface PoseDrawOpts {
-  cx: number;
-  cy: number;
-  scale: number;
-  tiltRad: number;
-  flipX: boolean;
-  baseAlpha: number;
-  materializeAgeMs: number | null;
-  /** Continuous sinusoidal wing-flap deformation directly on Braille wing cells */
-  wingFlapPhase?: number;
-  wingFlapAmp?: number;
-  /** Gentle wind sway on perched crown crest rows */
-  crestSwayPhase?: number;
-  /** Smooth damped head lean while user types */
-  headLean?: number;
-}
-
-const CORNERS: PerchCorner[] = ["bottom-right", "bottom-left", "top-right"];
-const IDLE_CYCLE_MS = 8200;
-const RESULTS_FLYBY_MS = 24000;
-const TYPING_PAUSE_MS = 1100;
 const SIDEBAR_W = 240;
+const SLASH_CYCLE_MS = 8800;
+const TYPING_PAUSE_MS = 1200;
+const RIFT_MATRIX_CHARS = ["0", "1", "/", "\\", "░", "▒", ":", "·", "╌", "┼"];
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -107,75 +83,91 @@ function readCssVar(name: string, fallback: string): string {
   return val || fallback;
 }
 
-function cubicBezier(
+function quadBezier(
   p0: Pt,
   p1: Pt,
   p2: Pt,
-  p3: Pt,
   u: number
 ): { x: number; y: number; dx: number; dy: number } {
   const t = clamp(u, 0, 1);
   const mt = 1 - t;
-  const mt2 = mt * mt;
-  const t2 = t * t;
-
-  const x =
-    mt2 * mt * p0.x + 3 * mt2 * t * p1.x + 3 * mt * t2 * p2.x + t2 * t * p3.x;
-  const y =
-    mt2 * mt * p0.y + 3 * mt2 * t * p1.y + 3 * mt * t2 * p2.y + t2 * t * p3.y;
-
-  const dx =
-    3 * mt2 * (p1.x - p0.x) +
-    6 * mt * t * (p2.x - p1.x) +
-    3 * t2 * (p3.x - p2.x);
-  const dy =
-    3 * mt2 * (p1.y - p0.y) +
-    6 * mt * t * (p2.y - p1.y) +
-    3 * t2 * (p3.y - p2.y);
-
+  const x = mt * mt * p0.x + 2 * mt * t * p1.x + t * t * p2.x;
+  const y = mt * mt * p0.y + 2 * mt * t * p1.y + t * t * p2.y;
+  const dx = 2 * mt * (p1.x - p0.x) + 2 * t * (p2.x - p1.x);
+  const dy = 2 * mt * (p1.y - p0.y) + 2 * t * (p2.y - p1.y);
   return { x, y, dx, dy };
 }
 
-function computeFlightPath(
-  corner: PerchCorner,
+function buildSlashTracks(
+  zone: TearEvent["zone"],
   width: number,
   height: number
-): { p0: Pt; p1: Pt; p2: Pt; p3: Pt } {
-  const halfArtX = Math.min(250, Math.max(165, (width - SIDEBAR_W) * 0.21));
-  const leftEdge = Math.min(width * 0.32, SIDEBAR_W + halfArtX);
-  const rightEdge = Math.max(leftEdge + 120, width - halfArtX);
-  const topY = Math.max(175, height * 0.25);
-  const bottomY = Math.max(topY + 120, height - 185);
+): SlashTrack[] {
+  const availW = Math.max(420, width - SIDEBAR_W);
+  const left = SIDEBAR_W;
 
-  if (corner === "bottom-right") {
-    return {
-      p0: { x: rightEdge, y: bottomY },
-      p1: { x: rightEdge - (rightEdge - leftEdge) * 0.26, y: height * 0.32 },
-      p2: { x: leftEdge + (rightEdge - leftEdge) * 0.28, y: height * 0.12 },
-      p3: { x: SIDEBAR_W + 90, y: Math.max(75, height * 0.15) },
-    };
+  // Define 3 parallel curved talon arcs tailored to each open screen zone
+  let baseP0: Pt;
+  let baseP1: Pt;
+  let baseP2: Pt;
+  let nx = 0;
+  let ny = 0;
+
+  if (zone === "right-diag") {
+    // Dramatic diagonal slash sweeping across the upper-right / right side
+    baseP0 = { x: width - availW * 0.06, y: height * 0.14 };
+    baseP1 = { x: width - availW * 0.24, y: height * 0.34 };
+    baseP2 = { x: width - availW * 0.4, y: height * 0.58 };
+    nx = 0.72;
+    ny = 0.69;
+  } else if (zone === "left-diag") {
+    // Bold diagonal talon tear along the left open space beside the hero
+    baseP0 = { x: left + availW * 0.28, y: height * 0.12 };
+    baseP1 = { x: left + availW * 0.16, y: height * 0.36 };
+    baseP2 = { x: left + availW * 0.05, y: height * 0.66 };
+    nx = 0.85;
+    ny = 0.52;
+  } else {
+    // Wide sweeping upper-sky slash across the top above the hero
+    baseP0 = { x: width - availW * 0.1, y: height * 0.09 };
+    baseP1 = { x: left + availW * 0.56, y: height * 0.17 };
+    baseP2 = { x: left + availW * 0.22, y: height * 0.34 };
+    nx = 0.38;
+    ny = 0.92;
   }
-  if (corner === "bottom-left") {
+
+  // 3 parallel claws: center claw slightly longer & wider than outer two
+  const offsets = [
+    { shift: -26, lenScale: 0.86, maxWidth: 11, staggerMs: 0 },
+    { shift: 0, lenScale: 1.0, maxWidth: 16, staggerMs: 55 },
+    { shift: 26, lenScale: 0.88, maxWidth: 11, staggerMs: 110 },
+  ];
+
+  return offsets.map((o) => {
+    const ox = nx * o.shift;
+    const oy = ny * o.shift;
+    const trim = (1 - o.lenScale) * 0.5;
+    const s0 = quadBezier(baseP0, baseP1, baseP2, trim);
+    const s1 = quadBezier(baseP0, baseP1, baseP2, 0.5);
+    const s2 = quadBezier(baseP0, baseP1, baseP2, 1 - trim);
     return {
-      p0: { x: leftEdge, y: bottomY },
-      p1: { x: leftEdge + (rightEdge - leftEdge) * 0.26, y: height * 0.32 },
-      p2: { x: rightEdge - (rightEdge - leftEdge) * 0.28, y: height * 0.12 },
-      p3: { x: width - 90, y: Math.max(75, height * 0.15) },
+      p0: { x: s0.x + ox, y: s0.y + oy },
+      p1: { x: s1.x + ox, y: s1.y + oy },
+      p2: { x: s2.x + ox, y: s2.y + oy },
+      maxWidth: o.maxWidth,
+      staggerMs: o.staggerMs,
+      lastEmitU: 0,
     };
-  }
-  return {
-    p0: { x: rightEdge, y: topY },
-    p1: { x: rightEdge - (rightEdge - leftEdge) * 0.3, y: height * 0.18 },
-    p2: { x: leftEdge + (rightEdge - leftEdge) * 0.26, y: height * 0.54 },
-    p3: { x: SIDEBAR_W + 100, y: height - 95 },
-  };
+  });
 }
 
 /**
- * Photorealistic Unicode Braille Harpy Eagle engine with fluid 60fps continuous motion:
- * - Preserves the exact high-detail photorealistic Braille Harpy poses from the reference photos.
- * - Eliminates stiff 2-frame snapping via continuous per-frame wing-wave vertex flex,
- *   smooth crossfade takeoff morph, cubic Bézier soaring, damped banking, and silky Braille wave dissolve.
+ * Sentinel Photorealistic Braille Harpy Eagle with interactive background Talon-Tear Rifts:
+ * - Perched gracefully in the bottom-right corner (never flies awkwardly across the screen)
+ * - Continuous 60fps organic breathing, swaying crest plumes, natural blinks, and typing gaze reaction
+ * - Periodically slashes 3 curved raptor claw marks directly into the background dot-mesh,
+ *   tearing open a glowing amber rift that reveals a raw shimmering terminal matrix underneath,
+ *   scattering nearby ambient particles with a physical shockwave, then stitching itself healed.
  */
 export class HarpyEngine {
   private poses: Record<HarpyPose, RasterizedPose>;
@@ -183,21 +175,24 @@ export class HarpyEngine {
   private cellH = 12.2;
   private fontPx = 11;
 
-  private lastCorner: PerchCorner | null = null;
-  private cycle: CycleState | null = null;
-  private nextCycleAt = 0;
+  private mountedAt = 0;
+  private nextBlinkAt = 0;
+  private blinkStartedAt = 0;
+  private nextSlashAt = 0;
+  private lastZoneIdx = -1;
+  private activeTear: TearEvent | null = null;
   private lastKeyAt = 0;
   private headLeanSpring = 0;
 
-  private looseParticles: LooseParticle[] = [];
-  private dissolveCells: DissolveCell[] = [];
-
+  private shards: RiftShard[] = [];
   private protectedRects: Rect[] = [];
   private lastRectScanAt = 0;
 
-  private dimColor = "#a89878";
+  private bgColor = "#14110d";
   private fgColor = "#e8dcc4";
+  private dimColor = "#a89878";
   private accentColor = "#ffb000";
+  private accentDimColor = "#8a6200";
 
   constructor() {
     this.poses = buildAllHarpyPoses();
@@ -212,9 +207,11 @@ export class HarpyEngine {
     width: number,
     height: number
   ) {
-    this.dimColor = readCssVar("--dim", "#a89878");
+    this.bgColor = readCssVar("--bg", "#14110d");
     this.fgColor = readCssVar("--fg", "#e8dcc4");
+    this.dimColor = readCssVar("--dim", "#a89878");
     this.accentColor = readCssVar("--accent", "#ffb000");
+    this.accentDimColor = readCssVar("--accent-dim", "#8a6200");
 
     const availW = Math.max(400, width - SIDEBAR_W);
     this.fontPx = availW < 760 || height < 620 ? 9 : 11;
@@ -251,7 +248,6 @@ export class HarpyEngine {
     this.protectedRects = rects;
   }
 
-  /** Smooth edge falloff into 0.25x alpha over protected UI rects */
   private protectionFactor(x: number, y: number): number {
     let minF = 1;
     for (const r of this.protectedRects) {
@@ -259,172 +255,321 @@ export class HarpyEngine {
       const dy = Math.max(r.top - y, 0, y - r.bottom);
       const dist = Math.hypot(dx, dy);
       if (dist <= 0) return 0.25;
-      if (dist < 42) {
-        const f = 0.25 + (dist / 42) * 0.75;
+      if (dist < 40) {
+        const f = 0.25 + (dist / 40) * 0.75;
         if (f < minF) minF = f;
       }
     }
     return minF;
   }
 
-  private pickNextCorner(): PerchCorner {
-    const candidates = CORNERS.filter((c) => c !== this.lastCorner);
-    const picked = candidates[Math.floor(Math.random() * candidates.length)];
-    this.lastCorner = picked;
-    return picked;
+  private getPerchAnchor(width: number, height: number): Pt {
+    const halfArtX = Math.min(235, Math.max(155, (width - SIDEBAR_W) * 0.2));
+    return {
+      x: Math.max(SIDEBAR_W + 180, width - halfArtX),
+      y: Math.max(210, height - 195),
+    };
   }
 
-  private startCycle(
-    now: number,
-    width: number,
-    height: number,
-    hasResults: boolean
-  ) {
-    const corner = this.pickNextCorner();
-    const { p0, p1, p2, p3 } = computeFlightPath(corner, width, height);
-    this.dissolveCells = [];
-    this.cycle = {
-      mode: hasResults ? "flyby" : "full",
+  private triggerSlash(now: number, width: number, height: number) {
+    const zones: TearEvent["zone"][] = [
+      "right-diag",
+      "upper-sweep",
+      "left-diag",
+    ];
+    let idx = Math.floor(Math.random() * zones.length);
+    if (idx === this.lastZoneIdx) {
+      idx = (idx + 1) % zones.length;
+    }
+    this.lastZoneIdx = idx;
+    const zone = zones[idx];
+    this.activeTear = {
       startedAt: now,
-      corner,
-      p0,
-      p1,
-      p2,
-      p3,
-      flapPhase: 0,
-      currentTilt: 0,
-      dissolveStarted: false,
-      lastTrailAt: now,
-      lastFeatherAt: now,
+      zone,
+      slashes: buildSlashTracks(zone, width, height),
     };
   }
 
   /**
-   * Computes continuous organic displacement (wing-flap wave, crest wind sway, head lean)
-   * directly on each Braille cell so the photorealistic Harpy moves fluidly at 60fps.
+   * Builds the organic tapered polygon for a single talon tear up to progress `uEnd` (0..1)
+   * with open factor `openAmt` (0..1).
    */
-  private computeCellPosition(
-    nx: number,
-    ny: number,
-    totalW: number,
-    totalH: number,
-    opts: PoseDrawOpts
-  ): { rx: number; ry: number } {
-    let lx = (opts.flipX ? -nx : nx) * totalW;
-    let ly = ny * totalH;
+  private buildTearPolygon(
+    slash: SlashTrack,
+    uEnd: number,
+    openAmt: number
+  ): { leftPts: Pt[]; rightPts: Pt[]; tip: Pt; tangent: Pt } {
+    const steps = 18;
+    const leftPts: Pt[] = [];
+    const rightPts: Pt[] = [];
+    let tip: Pt = slash.p0;
+    let tangent: Pt = { x: 1, y: 0 };
 
-    // Continuous sinusoidal wing-flap wave with phase-lagged wingtip whip
-    if (opts.wingFlapAmp && opts.wingFlapPhase !== undefined) {
-      // Body center in fly_side is around nx ≈ +0.06, ny ≈ +0.18
-      const distFromBody = Math.abs(nx - 0.06);
-      const wingMask = clamp((0.26 - ny) / 0.36, 0, 1);
-      if (wingMask > 0 && distFromBody > 0.06) {
-        const normDist = clamp((distFromBody - 0.06) / 0.44, 0, 1);
-        const phaseLag = normDist * 1.45; // smooth whip from shoulder -> primary wingtips!
-        const wave = Math.sin(opts.wingFlapPhase - phaseLag);
-        const flex = normDist * normDist * wingMask;
-        ly += wave * flex * 54 * opts.scale * opts.wingFlapAmp;
-        // Subtle horizontal tuck on downstroke for authentic wing foreshortening
-        const tuckSign = opts.flipX ? 1 : -1;
-        lx +=
-          Math.sign(nx - 0.06) *
-          tuckSign *
-          (1 - Math.abs(wave)) *
-          flex *
-          10 *
-          opts.scale *
-          opts.wingFlapAmp;
+    for (let i = 0; i <= steps; i++) {
+      const frac = i / steps;
+      const u = frac * uEnd;
+      const q = quadBezier(slash.p0, slash.p1, slash.p2, u);
+      const len = Math.hypot(q.dx, q.dy) || 1;
+      const nx = -q.dy / len;
+      const ny = q.dx / len;
+
+      // Tapered razor profile: 0 at both tips, widest at middle, slight organic jaggedness
+      const profile = Math.sin(frac * Math.PI);
+      const jag = 1 + Math.sin(i * 2.7 + slash.staggerMs) * 0.14;
+      const halfW = slash.maxWidth * 0.5 * profile * openAmt * jag;
+
+      leftPts.push({ x: q.x + nx * halfW, y: q.y + ny * halfW });
+      rightPts.push({ x: q.x - nx * halfW, y: q.y - ny * halfW });
+
+      if (i === steps) {
+        tip = { x: q.x, y: q.y };
+        tangent = { x: q.dx / len, y: q.dy / len };
       }
     }
 
-    // Gentle wind sway on perched crown crest + damped head lean when typing
-    if (opts.crestSwayPhase !== undefined && ny < -0.16) {
-      const topMask = clamp((-0.16 - ny) / 0.34, 0, 1);
-      const sway =
-        Math.sin(opts.crestSwayPhase + nx * 4) * topMask * topMask * 3.2;
-      lx += sway;
-      if (opts.headLean) {
-        lx += (opts.flipX ? 1 : -1) * opts.headLean * topMask * 4.5;
-        ly += opts.headLean * topMask * 1.5;
-      }
-    }
-
-    const cosT = Math.cos(opts.tiltRad);
-    const sinT = Math.sin(opts.tiltRad);
-    return {
-      rx: lx * cosT - ly * sinT,
-      ry: lx * sinT + ly * cosT,
-    };
+    return { leftPts, rightPts, tip, tangent };
   }
 
-  private spawnDissolveFromPose(
-    pose: RasterizedPose,
-    opts: PoseDrawOpts,
-    dirX: number,
-    dirY: number,
-    now: number
+  private drawActiveTear(
+    ctx: CanvasRenderingContext2D,
+    now: number,
+    ambientParticles?: ShockwaveParticle[]
   ) {
-    const mag = Math.hypot(dirX, dirY) || 1;
-    const ux = dirX / mag;
-    const uy = dirY / mag;
+    const tear = this.activeTear;
+    if (!tear) return;
 
-    const totalW = pose.cols * this.cellW * opts.scale;
-    const totalH = pose.rows * this.cellH * opts.scale;
-
-    const raw: { ch: string; x: number; y: number; along: number }[] = [];
-    let minAlong = Infinity;
-    let maxAlong = -Infinity;
-
-    for (const cell of pose.cells) {
-      const { rx, ry } = this.computeCellPosition(
-        cell.nx,
-        cell.ny,
-        totalW,
-        totalH,
-        opts
-      );
-      const wx = opts.cx + rx;
-      const wy = opts.cy + ry;
-      const along = rx * ux + ry * uy;
-      if (along < minAlong) minAlong = along;
-      if (along > maxAlong) maxAlong = along;
-      raw.push({
-        ch: opts.flipX ? mirrorBrailleChar(cell.ch) : cell.ch,
-        x: wx,
-        y: wy,
-        along,
-      });
+    const age = now - tear.startedAt;
+    // Timeline:
+    // 0..420ms: Harpy anticipation (eye flash + lean)
+    // 420..880ms: 3 staggered claws rip across the background!
+    // 880..3400ms: Open glowing rift with shimmering raw terminal matrix underneath
+    // 3400..4800ms: Self-healing stitch closing smoothly back into the dot grid
+    if (age < 420) return;
+    if (age > 4850) {
+      this.activeTear = null;
+      return;
     }
 
-    const span = Math.max(1, maxAlong - minAlong);
-    this.dissolveCells = raw.map((item) => {
-      const wave = (item.along - minAlong) / span; // 0 at tail -> 1 at head
-      return {
-        ch: item.ch,
-        x: item.x,
-        y: item.y,
-        vx: -ux * (10 + Math.random() * 20) + (Math.random() - 0.5) * 10,
-        vy: -uy * (10 + Math.random() * 18) - Math.random() * 6,
-        delay: now + wave * 240 + Math.random() * 210,
-        state: "waiting",
-        t: 0,
-        lifeMs: 560 + Math.random() * 180,
-        baseAlpha: opts.baseAlpha,
-        spark: Math.random() < 0.14,
-      };
-    });
+    const slashElapsed = age - 420;
+    const isHealing = age >= 3400;
+    const healK = isHealing ? easeInOutCubic((age - 3400) / 1400) : 0;
+
+    for (const slash of tear.slashes) {
+      const localAge = slashElapsed - slash.staggerMs;
+      if (localAge <= 0) continue;
+
+      const ripU = easeOutCubic(localAge / 260); // fast razor swipe in 260ms!
+      const openAmt = isHealing ? 1 - healK : Math.min(1, ripU * 1.15);
+      if (openAmt <= 0.01) continue;
+
+      // Emit displaced matrix shards & apply physical shockwave to ambient particles while ripping!
+      if (ripU > slash.lastEmitU + 0.06 && localAge < 320) {
+        const q = quadBezier(slash.p0, slash.p1, slash.p2, ripU);
+        const len = Math.hypot(q.dx, q.dy) || 1;
+        const nx = -q.dy / len;
+        const ny = q.dx / len;
+        slash.lastEmitU = ripU;
+
+        // Burst perpendicular shards off both edges of the tear
+        const shardChars = ["·", ":", "░", "⠁", "⠄", "/"];
+        for (let k = 0; k < 2; k++) {
+          if (this.shards.length >= 95) break;
+          const side = k === 0 ? 1 : -1;
+          const speed = 26 + Math.random() * 44;
+          this.shards.push({
+            x: q.x + nx * side * 4,
+            y: q.y + ny * side * 4,
+            vx: nx * side * speed + (q.dx / len) * 14,
+            vy: ny * side * speed + (q.dy / len) * 14,
+            ch: shardChars[Math.floor(Math.random() * shardChars.length)],
+            bornAt: now,
+            lifeMs: 650 + Math.random() * 450,
+            alpha: 0.42,
+            accent: Math.random() < 0.48,
+          });
+        }
+
+        // Physical shockwave pushes nearby falling ambient sieve particles!
+        if (ambientParticles) {
+          for (const p of ambientParticles) {
+            const dx = p.x - q.x;
+            const dy = p.y - q.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist < 130 && dist > 1) {
+              const force = (1 - dist / 130) * 85;
+              p.vx += (dx / dist) * force;
+              p.vy += (dy / dist) * force * 0.35;
+            }
+          }
+        }
+      }
+
+      const { leftPts, rightPts, tip } = this.buildTearPolygon(
+        slash,
+        ripU,
+        openAmt
+      );
+
+      // Compute protection attenuation around the center of this tear
+      const mid = quadBezier(slash.p0, slash.p1, slash.p2, 0.5);
+      const mask = this.protectionFactor(mid.x, mid.y);
+
+      // 1. Dark chasm polygon physically tearing open the dot-grid cache!
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(leftPts[0].x, leftPts[0].y);
+      for (let i = 1; i < leftPts.length; i++) {
+        ctx.lineTo(leftPts[i].x, leftPts[i].y);
+      }
+      for (let i = rightPts.length - 1; i >= 0; i--) {
+        ctx.lineTo(rightPts[i].x, rightPts[i].y);
+      }
+      ctx.closePath();
+
+      // Deep dark tear void erases the dot-mesh underneath
+      ctx.fillStyle = this.bgColor;
+      ctx.globalAlpha = 0.92 * openAmt * mask;
+      ctx.fill();
+
+      // 2. Clip inside the open tear to reveal raw shimmering terminal matrix layer underneath!
+      ctx.save();
+      ctx.clip();
+      ctx.font = '11px "JetBrains Mono", ui-monospace, monospace';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      const minX = Math.min(slash.p0.x, slash.p1.x, slash.p2.x) - 24;
+      const maxX = Math.max(slash.p0.x, slash.p1.x, slash.p2.x) + 24;
+      const minY = Math.min(slash.p0.y, slash.p1.y, slash.p2.y) - 24;
+      const maxY = Math.max(slash.p0.y, slash.p1.y, slash.p2.y) + 24;
+
+      const stepX = 12;
+      const stepY = 13;
+      const tickBucket = Math.floor(now / 180);
+
+      for (
+        let gx = Math.floor(minX / stepX) * stepX;
+        gx <= maxX;
+        gx += stepX
+      ) {
+        for (
+          let gy = Math.floor(minY / stepY) * stepY;
+          gy <= maxY;
+          gy += stepY
+        ) {
+          const hash = Math.abs(
+            Math.floor(Math.sin(gx * 0.13 + gy * 0.27 + tickBucket * 0.4) * 100)
+          );
+          const ch = RIFT_MATRIX_CHARS[hash % RIFT_MATRIX_CHARS.length];
+          const isHot = hash % 5 === 0;
+          ctx.fillStyle = isHot ? this.accentColor : this.accentDimColor;
+          ctx.globalAlpha = (isHot ? 0.55 : 0.36) * openAmt * mask;
+          ctx.fillText(ch, gx, gy);
+        }
+      }
+      ctx.restore();
+
+      // 3. Glowing frayed tear edges (bright amber during cut, cooling gently while open)
+      const heat = clamp(1 - localAge / 1100, 0, 1);
+      ctx.strokeStyle = heat > 0.35 ? this.accentColor : this.accentDimColor;
+      ctx.lineWidth = 1.2 + heat * 0.8;
+      ctx.globalAlpha = (0.34 + heat * 0.46) * openAmt * mask;
+      ctx.stroke();
+
+      // 4. Razor spark glint right at the slashing claw tip during the cut!
+      if (ripU < 0.98) {
+        ctx.fillStyle = this.accentColor;
+        ctx.globalAlpha = 0.85 * mask;
+        ctx.beginPath();
+        ctx.arc(tip.x, tip.y, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 5. Subtle slow-drifting trickle sparks falling out of the open rift
+      if (
+        !isHealing &&
+        ripU >= 0.95 &&
+        Math.random() < 0.12 &&
+        this.shards.length < 75
+      ) {
+        const ru = 0.15 + Math.random() * 0.7;
+        const rq = quadBezier(slash.p0, slash.p1, slash.p2, ru);
+        this.shards.push({
+          x: rq.x,
+          y: rq.y,
+          vx: (Math.random() - 0.5) * 10,
+          vy: 14 + Math.random() * 16,
+          ch: Math.random() < 0.5 ? "·" : "⠁",
+          bornAt: now,
+          lifeMs: 900 + Math.random() * 450,
+          alpha: 0.32,
+          accent: Math.random() < 0.45,
+        });
+      }
+
+      ctx.restore();
+    }
   }
 
-  private drawPoseCells(
+  private updateAndDrawShards(
+    ctx: CanvasRenderingContext2D,
+    now: number,
+    dt: number
+  ) {
+    if (this.shards.length === 0) return;
+    const dtSec = Math.min(dt, 50) / 1000;
+
+    ctx.save();
+    ctx.font = '12px "JetBrains Mono", ui-monospace, monospace';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    const alive: RiftShard[] = [];
+    for (const s of this.shards) {
+      const age = now - s.bornAt;
+      if (age >= s.lifeMs) continue;
+      const k = age / s.lifeMs;
+
+      // Air drag + gentle gravity
+      s.vx *= Math.exp(-dtSec * 2.2);
+      s.x += s.vx * dtSec;
+      s.y += s.vy * dtSec;
+      s.vy += 24 * dtSec;
+
+      const alpha = (1 - easeOutCubic(k)) * s.alpha * this.protectionFactor(s.x, s.y);
+      if (alpha > 0.01) {
+        const rampCh =
+          k > 0.65
+            ? DISSOLVE_RAMP[Math.min(DISSOLVE_RAMP.length - 2, Math.floor(k * 6))]
+            : s.ch;
+        ctx.fillStyle = s.accent ? this.accentColor : this.dimColor;
+        ctx.globalAlpha = alpha;
+        ctx.fillText(rampCh, s.x, s.y);
+      }
+      alive.push(s);
+    }
+
+    ctx.restore();
+    this.shards = alive;
+  }
+
+  private drawPerchedBrailleHarpy(
     ctx: CanvasRenderingContext2D,
     pose: RasterizedPose,
-    opts: PoseDrawOpts
+    cx: number,
+    cy: number,
+    scale: number,
+    baseAlpha: number,
+    materializeAgeMs: number | null,
+    crestSwayPhase: number,
+    headLean: number,
+    eyeGlint: number
   ) {
-    if (opts.baseAlpha <= 0.004) return;
+    if (baseAlpha <= 0.004) return;
 
-    const totalW = pose.cols * this.cellW * opts.scale;
-    const totalH = pose.rows * this.cellH * opts.scale;
-    const fontSize = Math.max(6, Math.round(this.fontPx * opts.scale));
+    const totalW = pose.cols * this.cellW * scale;
+    const totalH = pose.rows * this.cellH * scale;
+    const fontSize = Math.max(7, Math.round(this.fontPx * scale));
 
     ctx.save();
     ctx.font = `${fontSize}px "JetBrains Mono", ui-monospace, monospace`;
@@ -432,17 +577,17 @@ export class HarpyEngine {
     ctx.textBaseline = "middle";
 
     for (const cell of pose.cells) {
-      let glyph = opts.flipX ? mirrorBrailleChar(cell.ch) : cell.ch;
-      let cellAlpha = opts.baseAlpha * (0.7 + cell.bright * 0.3);
+      let glyph = cell.ch;
+      let cellAlpha = baseAlpha * (0.72 + cell.bright * 0.28);
       let useAccent = false;
-      let matLiftY = 0;
+      let liftY = 0;
 
-      if (opts.materializeAgeMs !== null) {
+      if (materializeAgeMs !== null) {
         const startAt = cell.seed * 480;
-        if (opts.materializeAgeMs < startAt) continue;
-        const progress = clamp((opts.materializeAgeMs - startAt) / 460, 0, 1);
+        if (materializeAgeMs < startAt) continue;
+        const progress = clamp((materializeAgeMs - startAt) / 480, 0, 1);
         const eased = easeOutCubic(progress);
-        matLiftY = (1 - eased) * 7;
+        liftY = (1 - eased) * 7;
         if (progress < 0.9) {
           const rampIdx = Math.min(
             MATERIALIZE_RAMP.length - 1,
@@ -450,20 +595,23 @@ export class HarpyEngine {
           );
           glyph = MATERIALIZE_RAMP[rampIdx];
           cellAlpha *= eased;
-          useAccent = progress < 0.32 && cell.seed > 0.85;
+          useAccent = progress < 0.3 && cell.seed > 0.85;
         }
       }
 
-      const { rx, ry } = this.computeCellPosition(
-        cell.nx,
-        cell.ny,
-        totalW,
-        totalH,
-        opts
-      );
-      const wx = opts.cx + rx;
-      const wy = opts.cy + ry + matLiftY;
+      let lx = cell.nx * totalW;
+      let ly = cell.ny * totalH;
 
+      // Subtle living breeze on crown crest + smooth head lean toward search input
+      if (cell.ny < -0.18) {
+        const topMask = clamp((-0.18 - cell.ny) / 0.32, 0, 1);
+        lx += Math.sin(crestSwayPhase + cell.nx * 4.2) * topMask * topMask * 2.8;
+        lx -= headLean * topMask * 4.8;
+        ly += headLean * topMask * 1.4;
+      }
+
+      const wx = cx + lx;
+      const wy = cy + ly + liftY;
       const mask = this.protectionFactor(wx, wy);
       const finalAlpha = cellAlpha * mask;
       if (finalAlpha < 0.008) continue;
@@ -477,112 +625,28 @@ export class HarpyEngine {
       ctx.fillText(glyph, wx, wy);
     }
 
-    ctx.restore();
-  }
+    // Fierce amber eye flash right before/during a talon slash!
+    if (eyeGlint > 0.02) {
+      const eyeX = cx - totalW * 0.24 - headLean * 4.2;
+      const eyeY = cy - totalH * 0.37 + headLean * 1.2;
+      const mask = this.protectionFactor(eyeX, eyeY);
+      ctx.fillStyle = this.accentColor;
+      ctx.globalAlpha = eyeGlint * 0.78 * mask;
+      ctx.beginPath();
+      ctx.arc(eyeX, eyeY, 2.8 * scale, 0, Math.PI * 2);
+      ctx.fill();
 
-  private updateAndDrawDissolve(
-    ctx: CanvasRenderingContext2D,
-    now: number,
-    dt: number
-  ) {
-    if (this.dissolveCells.length === 0) return;
-    const dtSec = Math.min(dt, 50) / 1000;
-    const fontSize = Math.max(7, Math.round(this.fontPx * 0.58));
-
-    ctx.save();
-    ctx.font = `${fontSize}px "JetBrains Mono", ui-monospace, monospace`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-
-    let aliveCount = 0;
-    for (const c of this.dissolveCells) {
-      if (c.state === "dead") continue;
-
-      if (c.state === "waiting") {
-        if (now >= c.delay) {
-          c.state = "dying";
-          c.t = 0;
-        } else {
-          const alpha = c.baseAlpha * this.protectionFactor(c.x, c.y);
-          if (alpha > 0.008) {
-            ctx.fillStyle = this.dimColor;
-            ctx.globalAlpha = alpha;
-            ctx.fillText(c.ch, c.x, c.y);
-          }
-          aliveCount++;
-          continue;
-        }
-      }
-
-      c.t += dt;
-      const k = clamp(c.t / c.lifeMs, 0, 1);
-      if (k >= 1) {
-        c.state = "dead";
-        continue;
-      }
-
-      c.x += c.vx * dtSec + Math.sin(c.t * 0.007) * 7 * dtSec;
-      c.y += c.vy * dtSec;
-      c.vy += 19 * dtSec;
-
-      const rampIdx = Math.min(
-        DISSOLVE_RAMP.length - 1,
-        Math.floor(k * (DISSOLVE_RAMP.length - 1))
-      );
-      const glyph = DISSOLVE_RAMP[rampIdx];
-      const alpha =
-        (1 - easeOutCubic(k)) *
-        c.baseAlpha *
-        1.15 *
-        this.protectionFactor(c.x, c.y);
-      if (glyph !== " " && alpha > 0.008) {
-        const sparkNow = c.spark && k < 0.38;
-        ctx.fillStyle = sparkNow ? this.accentColor : this.dimColor;
-        ctx.globalAlpha = sparkNow ? Math.min(0.42, alpha * 1.8) : alpha;
-        ctx.fillText(glyph, c.x, c.y);
-      }
-      aliveCount++;
+      // Sharp horizontal raptor glare flare
+      ctx.strokeStyle = this.accentColor;
+      ctx.lineWidth = 1.2;
+      ctx.globalAlpha = eyeGlint * 0.55 * mask;
+      ctx.beginPath();
+      ctx.moveTo(eyeX - 14 * eyeGlint, eyeY);
+      ctx.lineTo(eyeX + 14 * eyeGlint, eyeY);
+      ctx.stroke();
     }
 
     ctx.restore();
-    if (aliveCount === 0) {
-      this.dissolveCells = [];
-    }
-  }
-
-  private updateAndDrawLooseParticles(
-    ctx: CanvasRenderingContext2D,
-    now: number,
-    dt: number
-  ) {
-    if (this.looseParticles.length === 0) return;
-    const dtSec = Math.min(dt, 50) / 1000;
-
-    ctx.save();
-    ctx.font = `${this.fontPx}px "JetBrains Mono", ui-monospace, monospace`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-
-    const alive: LooseParticle[] = [];
-    for (const p of this.looseParticles) {
-      const age = now - p.bornAt;
-      if (age >= p.lifeMs) continue;
-
-      const k = age / p.lifeMs;
-      p.x += p.vx * dtSec + Math.sin(age * 0.006) * 7 * dtSec;
-      p.y += p.vy * dtSec;
-      p.vy += 11 * dtSec;
-
-      const alpha = (1 - k) * p.alpha * this.protectionFactor(p.x, p.y);
-      if (alpha > 0.008) {
-        ctx.fillStyle = p.accent ? this.accentColor : this.dimColor;
-        ctx.globalAlpha = alpha;
-        ctx.fillText(p.ch, p.x, p.y);
-      }
-      alive.push(p);
-    }
-    ctx.restore();
-    this.looseParticles = alive;
   }
 
   public draw(
@@ -592,253 +656,118 @@ export class HarpyEngine {
     now: number,
     dt: number,
     hasResults: boolean,
-    reducedMotion: boolean
+    reducedMotion: boolean,
+    ambientParticles?: ShockwaveParticle[]
   ) {
     if (now - this.lastRectScanAt > 650) {
       this.scanProtectedRects(now);
     }
 
-    // Reduced-motion mode: static perched photorealistic Braille Harpy at 0.10
+    const anchor = this.getPerchAnchor(width, height);
+
+    // Reduced-motion mode: calm static perched Braille Harpy (hidden when results shown)
     if (reducedMotion) {
       if (!hasResults) {
-        const { p0 } = computeFlightPath("bottom-right", width, height);
-        this.drawPoseCells(ctx, this.poses.perch, {
-          cx: p0.x,
-          cy: p0.y,
-          scale: 1,
-          tiltRad: 0,
-          flipX: false,
-          baseAlpha: 0.1,
-          materializeAgeMs: null,
-        });
+        this.drawPerchedBrailleHarpy(
+          ctx,
+          this.poses.perch,
+          anchor.x,
+          anchor.y,
+          1,
+          0.11,
+          null,
+          0,
+          0,
+          0
+        );
       }
       return;
     }
 
+    if (this.mountedAt === 0) {
+      this.mountedAt = now;
+      this.nextBlinkAt = now + 3200;
+      this.nextSlashAt = now + 3800; // First dramatic claw tear ~3.8s after load!
+    }
+
     const dtSec = Math.min(dt, 50) / 1000;
-    const leanTarget = now - this.lastKeyAt < 1400 ? 1 : 0;
+    const sinceMount = now - this.mountedAt;
+
+    // Schedule natural periodic blinks
+    if (now >= this.nextBlinkAt) {
+      this.blinkStartedAt = now;
+      this.nextBlinkAt = now + 3800 + Math.random() * 2600;
+    }
+    const isBlinking = now - this.blinkStartedAt < 170;
+
+    // Schedule interactive talon-slash tears when idle (not typing & no results list covering screen)
+    if (!hasResults && !this.activeTear && now >= this.nextSlashAt) {
+      const recentlyTyped = now - this.lastKeyAt <= TYPING_PAUSE_MS;
+      if (recentlyTyped) {
+        this.nextSlashAt = now + 1800;
+      } else {
+        this.triggerSlash(now, width, height);
+        this.nextSlashAt = now + SLASH_CYCLE_MS;
+      }
+    }
+
+    // Compute Harpy anticipation surge & amber eye glint during slash trigger
+    let surgeX = 0;
+    let surgeY = 0;
+    let surgeScale = 1;
+    let eyeGlint = 0;
+
+    if (this.activeTear) {
+      const tearAge = now - this.activeTear.startedAt;
+      if (tearAge < 420) {
+        // Anticipation coil + fierce amber eye flash
+        const k = easeOutCubic(tearAge / 420);
+        surgeX = -k * 6;
+        surgeY = -k * 3;
+        surgeScale = 1 + k * 0.03;
+        eyeGlint = Math.sin(k * Math.PI);
+      } else if (tearAge < 900) {
+        // Strike recoil settling smoothly back to perch
+        const k = easeOutCubic((tearAge - 420) / 480);
+        surgeX = -(1 - k) * 9;
+        surgeY = -(1 - k) * 4;
+        surgeScale = 1 + (1 - k) * 0.04;
+        eyeGlint = (1 - k) * 0.85;
+      }
+    }
+
+    // Smooth head-lean spring when typing (or focused during anticipation)
+    const leanTarget =
+      now - this.lastKeyAt < 1400 || eyeGlint > 0.1 ? 1 : 0;
     this.headLeanSpring +=
       (leanTarget - this.headLeanSpring) * (1 - Math.exp(-dtSec * 6));
 
-    if (this.nextCycleAt === 0) {
-      this.nextCycleAt = now + (hasResults ? 6000 : 1000);
+    // 1. Draw the torn background rifts FIRST so they physically rip the dot-mesh behind everything
+    if (!hasResults) {
+      this.drawActiveTear(ctx, now, ambientParticles);
+    } else {
+      this.activeTear = null;
     }
 
-    if (
-      !this.cycle &&
-      this.dissolveCells.length === 0 &&
-      now >= this.nextCycleAt
-    ) {
-      const recentlyTyped = now - this.lastKeyAt <= TYPING_PAUSE_MS;
-      if (recentlyTyped) {
-        this.nextCycleAt = now + 1500;
-      } else {
-        this.startCycle(now, width, height, hasResults);
-      }
-    }
+    // 2. Draw displaced shards & amber sparks
+    this.updateAndDrawShards(ctx, now, dt);
 
-    if (this.cycle) {
-      const c = this.cycle;
-      const age = now - c.startedAt;
+    // 3. Draw the living perched Photorealistic Braille Harpy
+    const breathY = Math.sin(sinceMount * 0.0023) * 2.4;
+    const baseAlpha = hasResults ? 0.06 : 0.17;
+    const matAge = sinceMount < 1100 ? sinceMount : null;
 
-      if (c.mode === "flyby") {
-        // Subtle 24s fluid Braille soaring flyby when results are visible (0.06)
-        const flyDur = 2600;
-        if (age < flyDur) {
-          c.flapPhase += dtSec * 6.4;
-          const u = easeInOutCubic(age / flyDur);
-          const pos = cubicBezier(c.p0, c.p1, c.p2, c.p3, u);
-          const scale = 0.72 - 0.35 * u;
-          const flipX = pos.dx < 0;
-          const targetTilt =
-            clamp(Math.atan2(pos.dy, Math.abs(pos.dx)) * 0.34, -0.25, 0.25) *
-            (flipX ? -1 : 1);
-          c.currentTilt +=
-            (targetTilt - c.currentTilt) * (1 - Math.exp(-dtSec * 8));
-          const bobY = -Math.sin(c.flapPhase) * 4 * scale;
-          const fade = Math.sin(clamp(age / flyDur, 0, 1) * Math.PI);
-
-          this.drawPoseCells(ctx, this.poses.fly_side, {
-            cx: pos.x,
-            cy: pos.y + bobY,
-            scale,
-            tiltRad: c.currentTilt,
-            flipX,
-            baseAlpha: 0.065 * fade,
-            materializeAgeMs: null,
-            wingFlapPhase: c.flapPhase,
-            wingFlapAmp: 0.9,
-          });
-        } else {
-          this.cycle = null;
-          this.nextCycleAt = now + RESULTS_FLYBY_MS;
-        }
-      } else {
-        // Full 8.2s silky cycle using the real photorealistic Braille Harpy
-        const perchFlipX = c.corner === "bottom-left";
-        const crestWave = age * 0.0028;
-
-        if (age < 1000) {
-          // 0.0–1.0s: Smooth upward-floating Braille materialization
-          this.drawPoseCells(ctx, this.poses.perch, {
-            cx: c.p0.x,
-            cy: c.p0.y,
-            scale: 1,
-            tiltRad: 0,
-            flipX: perchFlipX,
-            baseAlpha: 0.16,
-            materializeAgeMs: age,
-            crestSwayPhase: crestWave,
-            headLean: this.headLeanSpring,
-          });
-        } else if (age < 3200) {
-          // 1.0–3.2s: Organic breathing + gentle crest sway + smooth blink
-          const breathY = Math.sin((age - 1000) * 0.0024) * 2.4;
-          const isBlink = age >= 1950 && age < 2130;
-          this.drawPoseCells(
-            ctx,
-            isBlink ? this.poses.perch_blink : this.poses.perch,
-            {
-              cx: c.p0.x,
-              cy: c.p0.y + breathY,
-              scale: 1,
-              tiltRad: 0,
-              flipX: perchFlipX,
-              baseAlpha: 0.16,
-              materializeAgeMs: null,
-              crestSwayPhase: crestWave,
-              headLean: this.headLeanSpring,
-            }
-          );
-        } else if (age < 4050) {
-          // 3.2–4.05s: Seamless crossfade takeoff + continuous real-time wing-wave flex!
-          const k = clamp((age - 3200) / 850, 0, 1);
-          const blend = easeInOutCubic(k);
-          c.flapPhase += dtSec * 8.2;
-
-          const startDir = cubicBezier(c.p0, c.p1, c.p2, c.p3, 0.02);
-          const launchFlipX = startDir.dx < 0;
-          const liftY = -blend * 26;
-
-          // Fade out perched pose smoothly while soaring pose fades in & beats wings continuously
-          if (blend < 0.92) {
-            this.drawPoseCells(ctx, this.poses.perch, {
-              cx: c.p0.x,
-              cy: c.p0.y + liftY * 0.35,
-              scale: 1 + blend * 0.04,
-              tiltRad: 0,
-              flipX: perchFlipX,
-              baseAlpha: 0.16 * (1 - blend),
-              materializeAgeMs: null,
-              crestSwayPhase: crestWave,
-            });
-          }
-
-          if (blend > 0.08) {
-            this.drawPoseCells(ctx, this.poses.fly_side, {
-              cx: c.p0.x,
-              cy: c.p0.y + liftY,
-              scale: 0.88 + blend * 0.12,
-              tiltRad: 0,
-              flipX: launchFlipX,
-              baseAlpha: 0.2 * blend,
-              materializeAgeMs: null,
-              wingFlapPhase: c.flapPhase,
-              wingFlapAmp: 0.45 + blend * 0.75,
-            });
-          }
-
-          if (now - c.lastFeatherAt >= 95 && this.looseParticles.length < 44) {
-            c.lastFeatherAt = now;
-            const chars = ["⠁", "⠄", "·"];
-            this.looseParticles.push({
-              x: c.p0.x + (Math.random() - 0.5) * 145,
-              y: c.p0.y + (Math.random() - 0.5) * 50,
-              vx: (Math.random() - 0.5) * 18,
-              vy: 14 + Math.random() * 14,
-              ch: chars[Math.floor(Math.random() * chars.length)],
-              bornAt: now,
-              lifeMs: 1100 + Math.random() * 450,
-              alpha: 0.18,
-              accent: Math.random() < 0.18,
-            });
-          }
-        } else if (age < 6300) {
-          // 4.05–6.3s: Silky 60fps cubic Bézier soaring with live continuous wing-wave flex
-          c.flapPhase += dtSec * 7.2;
-          const rawU = clamp((age - 4050) / 2250, 0, 1);
-          const u = easeInOutCubic(rawU);
-          const pos = cubicBezier(c.p0, c.p1, c.p2, c.p3, u);
-          const scale = 1 - 0.64 * u; // 1.0 -> 0.36
-          const flipX = pos.dx < 0;
-          const targetTilt =
-            clamp(Math.atan2(pos.dy, Math.abs(pos.dx)) * 0.38, -0.3, 0.3) *
-            (flipX ? -1 : 1);
-          c.currentTilt +=
-            (targetTilt - c.currentTilt) * (1 - Math.exp(-dtSec * 8));
-
-          const bobY = -Math.sin(c.flapPhase) * 4.5 * scale;
-          const flightOpts: PoseDrawOpts = {
-            cx: pos.x,
-            cy: pos.y - 26 * (1 - u) + bobY,
-            scale,
-            tiltRad: c.currentTilt,
-            flipX,
-            baseAlpha: 0.21,
-            materializeAgeMs: null,
-            wingFlapPhase: c.flapPhase,
-            wingFlapAmp: 1.0,
-          };
-
-          this.drawPoseCells(ctx, this.poses.fly_side, flightOpts);
-
-          // Continuous subtle Braille dot wake behind the soaring wings
-          if (now - c.lastTrailAt >= 42 && this.looseParticles.length < 72) {
-            c.lastTrailAt = now;
-            const wakeChars = ["⠁", "⠄", "·", "⣀"];
-            this.looseParticles.push({
-              x: flightOpts.cx + (Math.random() - 0.5) * 65 * scale,
-              y: flightOpts.cy + (Math.random() - 0.5) * 32 * scale,
-              vx: -Math.sign(pos.dx || 1) * (10 + Math.random() * 14),
-              vy: 9 + Math.random() * 12,
-              ch: wakeChars[Math.floor(Math.random() * wakeChars.length)],
-              bornAt: now,
-              lifeMs: 850 + Math.random() * 350,
-              alpha: 0.17 * (0.45 + 0.55 * scale),
-              accent: Math.random() < 0.14,
-            });
-          }
-        } else if (!c.dissolveStarted) {
-          // 6.3–7.1s: Tail-to-head Braille wave dissolution directly from live wing state!
-          c.dissolveStarted = true;
-          const pos = cubicBezier(c.p0, c.p1, c.p2, c.p3, 1);
-          const flipX = pos.dx < 0;
-          this.spawnDissolveFromPose(
-            this.poses.fly_side,
-            {
-              cx: pos.x,
-              cy: pos.y,
-              scale: 0.36,
-              tiltRad: c.currentTilt,
-              flipX,
-              baseAlpha: 0.21,
-              materializeAgeMs: null,
-              wingFlapPhase: c.flapPhase,
-              wingFlapAmp: 1.0,
-            },
-            pos.dx,
-            pos.dy,
-            now
-          );
-          this.cycle = null;
-          this.nextCycleAt = hasResults
-            ? now + RESULTS_FLYBY_MS
-            : Math.max(now + 1100, c.startedAt + IDLE_CYCLE_MS);
-        }
-      }
-    }
-
-    this.updateAndDrawDissolve(ctx, now, dt);
-    this.updateAndDrawLooseParticles(ctx, now, dt);
+    this.drawPerchedBrailleHarpy(
+      ctx,
+      isBlinking ? this.poses.perch_blink : this.poses.perch,
+      anchor.x + surgeX,
+      anchor.y + breathY + surgeY,
+      surgeScale,
+      baseAlpha,
+      matAge,
+      sinceMount * 0.0026,
+      this.headLeanSpring,
+      hasResults ? 0 : eyeGlint
+    );
   }
 }
