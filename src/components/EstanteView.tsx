@@ -267,7 +267,7 @@ export function EstanteView({
             <pre
               aria-hidden="true"
               data-testid="estante-empty-harpy"
-              className="m-0 text-[13px] leading-[1.2] text-[var(--dim)] opacity-80 select-none whitespace-pre"
+              className="m-0 text-[11px] leading-[1.08] text-[var(--dim)] opacity-85 select-none whitespace-pre"
             >
               {ESTANTE_SLEEPING_HARPY}
             </pre>

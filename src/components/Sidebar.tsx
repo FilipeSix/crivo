@@ -41,7 +41,7 @@ export function Sidebar({
             <pre
               aria-hidden="true"
               data-testid="sidebar-harpy-head"
-              className="m-0 text-[11px] leading-[1.15] text-[var(--dim)] select-none shrink-0 whitespace-pre"
+              className="m-0 text-[9px] leading-[1.08] text-[var(--dim)] select-none shrink-0 whitespace-pre"
             >
               {SIDEBAR_HARPY_HEAD}
             </pre>

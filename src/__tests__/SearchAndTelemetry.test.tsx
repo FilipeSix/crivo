@@ -168,7 +168,7 @@ describe("SearchBar & TelemetryConsole", () => {
     expect(canvas.className).toContain("pointer-events-none");
     expect(canvas.className).toContain("z-0");
 
-    const poses = buildAllHarpyPoses(68, 32);
+    const poses = buildAllHarpyPoses();
     for (const key of [
       "perch",
       "perch_blink",
@@ -176,12 +176,12 @@ describe("SearchBar & TelemetryConsole", () => {
       "wings_down",
       "fly_side",
     ] as const) {
-      expect(poses[key].cells.length).toBeGreaterThan(0);
+      expect(poses[key].cells.length).toBeGreaterThan(200);
       expect(poses[key].cells.length).toBeLessThanOrEqual(1500);
     }
 
-    expect(SIDEBAR_HARPY_HEAD.split("\n")).toHaveLength(4);
-    expect(ESTANTE_SLEEPING_HARPY).toContain("-");
+    expect(SIDEBAR_HARPY_HEAD.split("\n").length).toBeGreaterThanOrEqual(4);
+    expect(ESTANTE_SLEEPING_HARPY).toContain("z");
   });
 
   it("renders labeled filters and triggers numbered suggestion on key 1/2/3 when hero input is empty", async () => {

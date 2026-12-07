@@ -2,6 +2,7 @@ import {
   buildAllHarpyPoses,
   DISSOLVE_RAMP,
   MATERIALIZE_RAMP,
+  mirrorBrailleChar,
   type HarpyPose,
   type RasterizedPose,
 } from "./harpyArt";
@@ -132,12 +133,10 @@ function computeFlightPath(
  * - Static perched harpy (opacity 0.10) under prefers-reduced-motion
  */
 export class HarpyEngine {
-  private poses: Record<HarpyPose, RasterizedPose> | null = null;
-  private gridCols = 68;
-  private gridRows = 32;
-  private cellW = 7.4;
-  private cellH = 12.6;
-  private fontPx = 12;
+  private poses: Record<HarpyPose, RasterizedPose>;
+  private cellW = 6.6;
+  private cellH = 12.2;
+  private fontPx = 11;
 
   private lastCorner: PerchCorner | null = null;
   private cycle: CycleState | null = null;
@@ -155,7 +154,7 @@ export class HarpyEngine {
   private accentColor = "#ffb000";
 
   constructor() {
-    this.poses = buildAllHarpyPoses(this.gridCols, this.gridRows);
+    this.poses = buildAllHarpyPoses();
   }
 
   public notifyKeyDown(now: number) {
@@ -171,29 +170,16 @@ export class HarpyEngine {
     this.fgColor = readCssVar("--fg", "#e8dcc4");
     this.accentColor = readCssVar("--accent", "#ffb000");
 
-    // Scale grid cleanly for viewport size (~60-76 cols x 28-34 rows)
+    // Scale Braille font cleanly to viewport so art stays detailed & proportional
     const availW = Math.max(400, width - SIDEBAR_W);
-    const targetCols = clamp(Math.round(availW / 18), 60, 76);
-    const targetRows = clamp(Math.round(height / 24), 28, 34);
-
-    this.fontPx = availW < 760 ? 10 : 12;
+    this.fontPx = availW < 760 || height < 620 ? 9 : 11;
     ctx.save();
     ctx.font = `${this.fontPx}px "JetBrains Mono", ui-monospace, monospace`;
-    const measured = ctx.measureText("█").width;
+    const measured = ctx.measureText("⣿").width;
     ctx.restore();
 
-    this.cellW = measured > 0 ? measured : this.fontPx * 0.62;
-    this.cellH = this.fontPx * 1.06;
-
-    if (
-      !this.poses ||
-      targetCols !== this.gridCols ||
-      targetRows !== this.gridRows
-    ) {
-      this.gridCols = targetCols;
-      this.gridRows = targetRows;
-      this.poses = buildAllHarpyPoses(this.gridCols, this.gridRows);
-    }
+    this.cellW = measured > 0 ? measured : this.fontPx * 0.6;
+    this.cellH = this.fontPx * 1.12;
 
     this.scanProtectedRects(performance.now());
   }
@@ -299,7 +285,12 @@ export class HarpyEngine {
       const along = rx * ux + ry * uy;
       if (along < minAlong) minAlong = along;
       if (along > maxAlong) maxAlong = along;
-      raw.push({ ch: cell.ch, x: wx, y: wy, along });
+      raw.push({
+        ch: flipX ? mirrorBrailleChar(cell.ch) : cell.ch,
+        x: wx,
+        y: wy,
+        along,
+      });
     }
 
     const span = Math.max(1, maxAlong - minAlong);
@@ -344,8 +335,8 @@ export class HarpyEngine {
     ctx.textBaseline = "middle";
 
     for (const cell of pose.cells) {
-      let glyph = cell.ch;
-      let cellAlpha = baseAlpha * (0.72 + cell.bright * 0.28);
+      let glyph = flipX ? mirrorBrailleChar(cell.ch) : cell.ch;
+      let cellAlpha = baseAlpha * (0.7 + cell.bright * 0.3);
       let useAccent = false;
 
       if (materializeAgeMs !== null) {
@@ -359,7 +350,7 @@ export class HarpyEngine {
           );
           glyph = MATERIALIZE_RAMP[rampIdx];
           cellAlpha *= 0.45 + progress * 0.55;
-          useAccent = progress < 0.3 && cell.seed > 0.85;
+          useAccent = progress < 0.28 && cell.seed > 0.86;
         }
       }
 
@@ -374,7 +365,7 @@ export class HarpyEngine {
 
       ctx.fillStyle = useAccent
         ? this.accentColor
-        : cell.bright > 0.72
+        : cell.bright > 0.68
           ? this.fgColor
           : this.dimColor;
       ctx.globalAlpha = finalAlpha;
@@ -690,7 +681,7 @@ export class HarpyEngine {
           // Trailing wake particles falling behind the flight path
           if (now - c.lastTrailAt >= 55 && this.looseParticles.length < 70) {
             c.lastTrailAt = now;
-            const wakeChars = ["·", ".", "░"];
+            const wakeChars = ["⠁", "⠄", "·", "⣀"];
             for (let k = 0; k < 2; k++) {
               this.looseParticles.push({
                 x: pos.x + (Math.random() - 0.5) * 65 * scale,
