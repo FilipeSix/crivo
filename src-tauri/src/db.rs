@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -143,6 +144,93 @@ impl Database {
         };
 
         Self::get_by_id_locked(&conn, &id)
+    }
+
+    pub fn list_canonical_urls(&self) -> Result<HashSet<String>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let mut stmt = conn.prepare("SELECT url, canonical_url FROM shelf_items")?;
+        let rows = stmt.query_map([], |row| {
+            let url: String = row.get(0)?;
+            let canon: Option<String> = row.get(1)?;
+            Ok((url, canon))
+        })?;
+        let mut set = HashSet::new();
+        for row in rows {
+            let (url, canon) = row?;
+            let key = canon
+                .filter(|c| !c.trim().is_empty())
+                .unwrap_or_else(|| canonical_url(&url));
+            set.insert(key);
+        }
+        Ok(set)
+    }
+
+    pub fn save_materials_batch(
+        &self,
+        cards: &[MaterialCard],
+        collection: &str,
+    ) -> Result<(Vec<ShelfItem>, usize), DbError> {
+        let col = if collection.trim().is_empty() {
+            "Gerais"
+        } else {
+            collection.trim()
+        };
+        let now = Utc::now().to_rfc3339();
+        let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let tx = conn.transaction()?;
+
+        let mut results = Vec::with_capacity(cards.len());
+        let mut newly_inserted = 0usize;
+
+        for card in cards {
+            let card_json = serde_json::to_string(card)?;
+            let canon = canonical_url(&card.url);
+            let existing_id = Self::find_existing_id(&tx, &card.url)?;
+
+            let id = if let Some(id) = existing_id {
+                // Preserve user's existing collection when refreshing an already-saved material
+                tx.execute(
+                    "UPDATE shelf_items
+                     SET title = ?1, format = ?2, language = ?3, card_json = ?4, canonical_url = ?5, updated_at = ?6
+                     WHERE id = ?7",
+                    params![
+                        card.title,
+                        card.format.as_str(),
+                        card.language,
+                        card_json,
+                        canon,
+                        now,
+                        id
+                    ],
+                )?;
+                id
+            } else {
+                let new_id = Uuid::new_v4().to_string();
+                tx.execute(
+                    "INSERT INTO shelf_items (id, url, canonical_url, title, format, language, collection, status, notes, ai_verdict, card_json, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '', NULL, ?9, ?10, ?10)",
+                    params![
+                        new_id,
+                        card.url,
+                        canon,
+                        card.title,
+                        card.format.as_str(),
+                        card.language,
+                        col,
+                        ShelfStatus::ToStudy.as_str(),
+                        card_json,
+                        now
+                    ],
+                )?;
+                newly_inserted += 1;
+                new_id
+            };
+
+            results.push(Self::get_by_id_locked(&tx, &id)?);
+        }
+
+        tx.commit()?;
+        Ok((results, newly_inserted))
     }
 
     pub fn list_shelf(
@@ -439,5 +527,31 @@ mod tests {
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].collection, "Rust");
         assert_eq!(all[0].ai_verdict.as_deref(), Some("Veredito ótimo"));
+    }
+
+    #[test]
+    fn test_list_canonical_urls_and_save_materials_batch_preserves_existing_collection() {
+        let db = Database::open_in_memory().unwrap();
+        let existing = sample_card("c1", "https://example.com/rust/", "Guia Rust");
+        let fresh = sample_card("c2", "https://example.com/tokio", "Guia Tokio");
+        db.save_material(&existing, "Rust").unwrap();
+
+        let canons = db.list_canonical_urls().unwrap();
+        assert!(canons.contains("https://example.com/rust"));
+
+        let updated_existing = sample_card("c1b", "https://example.com/rust#sec", "Guia Rust v2");
+        let (items, newly_inserted) = db
+            .save_materials_batch(&[updated_existing, fresh], "Estudos")
+            .unwrap();
+        assert_eq!(newly_inserted, 1);
+        assert_eq!(items.len(), 2);
+
+        let all = db.list_shelf(None, None, None).unwrap();
+        assert_eq!(all.len(), 2);
+        let rust_item = all.iter().find(|i| i.url.contains("/rust")).unwrap();
+        let tokio_item = all.iter().find(|i| i.url.contains("/tokio")).unwrap();
+        assert_eq!(rust_item.collection, "Rust");
+        assert_eq!(rust_item.card.title, "Guia Rust v2");
+        assert_eq!(tokio_item.collection, "Estudos");
     }
 }

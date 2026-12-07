@@ -1074,6 +1074,68 @@ pub fn score_direct_url(
     }
 }
 
+pub fn score_batch_url(
+    candidate: &RawCandidate,
+    content: &InspectedContent,
+    must_have: Option<&str>,
+    language: LanguageFilter,
+    level: DifficultyLevel,
+    min_score: u8,
+) -> ScoreOutcome {
+    let cutoff = min_score.min(100);
+
+    let below_cutoff = |card: MaterialCard| -> ScoreOutcome {
+        let mut reason = format!("Nota {}/100 abaixo do corte mínimo ({})", card.score, cutoff);
+        if let Some(first_warn) = card.warnings.first() {
+            reason.push_str(&format!(" — {}", first_warn));
+        }
+        ScoreOutcome::Discarded(DiscardedMaterial {
+            url: card.url,
+            title: card.title,
+            format: card.format,
+            source_label: card.source_label,
+            score: card.score,
+            reason,
+        })
+    };
+
+    if let Some(mh) = must_have.map(str::trim).filter(|s| !s.is_empty()) {
+        let concepts = extract_concepts(mh, None);
+        let groups: Vec<Vec<String>> = concepts.iter().map(|c| vec![c.clone()]).collect();
+        if !groups.is_empty() {
+            return match score_candidate_grouped(candidate, content, &groups, language, level) {
+                ScoreOutcome::Discarded(d) => ScoreOutcome::Discarded(d),
+                ScoreOutcome::Approved(card) => {
+                    if card.score < cutoff {
+                        below_cutoff(card)
+                    } else {
+                        ScoreOutcome::Approved(card)
+                    }
+                }
+            };
+        }
+    }
+
+    let card = score_direct_url(candidate, content, None, language, level);
+    let (_, lang_matches, _) = score_study_fit(candidate, content, language, level, true);
+    if !lang_matches {
+        return ScoreOutcome::Discarded(DiscardedMaterial {
+            url: card.url,
+            title: card.title,
+            format: card.format,
+            source_label: card.source_label,
+            score: card.score,
+            reason: format!("Idioma {} fora do filtro selecionado", card.language),
+        });
+    }
+
+    if card.score < cutoff {
+        return below_cutoff(card);
+    }
+
+    ScoreOutcome::Approved(card)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1585,5 +1647,105 @@ mod tests {
         let snippet = "Educação financeira e gestão de orçamento pessoal do zero para iniciantes.";
         let delivers = build_crisp_delivers(&["financas".into()], &[], snippet, snippet);
         assert!(!delivers.is_empty());
+    }
+
+    #[test]
+    fn batch_scoring_hard_discards_wrong_language_even_without_focus() {
+        let cand = make_candidate(
+            "Complete Rust Async Programming Tutorial",
+            "https://docs.rs/tokio/guide",
+        );
+        let content = InspectedContent {
+            body_text: "This tutorial explains async programming, tasks, futures, and channels in Rust with practical code examples and benchmarks. ".repeat(14),
+            headings: vec![
+                "Async Basics".into(),
+                "Tasks".into(),
+                "Channels".into(),
+            ],
+            code_blocks: 3,
+            has_transcript: false,
+            detected_language: "EN".into(),
+            estimated_minutes: Some(15),
+            extraction_warnings: vec![],
+        };
+
+        match score_batch_url(&cand, &content, None, LanguageFilter::Pt, DifficultyLevel::Any, 50) {
+            ScoreOutcome::Discarded(d) => {
+                assert!(
+                    d.reason.to_lowercase().contains("idioma"),
+                    "expected language mismatch discard reason, got: {}",
+                    d.reason
+                );
+            }
+            ScoreOutcome::Approved(c) => {
+                panic!("EN guide must not pass PT filter in batch mode (scored {})", c.score)
+            }
+        }
+    }
+
+    #[test]
+    fn batch_scoring_discards_below_min_score_and_approves_at_or_above() {
+        let cand = make_candidate("Intro Notes", "https://example.org/notes");
+        let content = InspectedContent {
+            body_text: "Resumo prático sobre estruturas de dados com listas, pilhas e filas explicadas passo a passo para iniciantes em programação. ".repeat(6),
+            headings: vec!["Listas".into(), "Pilhas".into()],
+            code_blocks: 0,
+            has_transcript: false,
+            detected_language: "PT".into(),
+            estimated_minutes: Some(8),
+            extraction_warnings: vec![],
+        };
+
+        let raw_card = score_direct_url(&cand, &content, None, LanguageFilter::Both, DifficultyLevel::Any);
+        let pass_cutoff = raw_card.score;
+        let fail_cutoff = raw_card.score.saturating_add(5).min(100);
+
+        match score_batch_url(&cand, &content, None, LanguageFilter::Both, DifficultyLevel::Any, pass_cutoff) {
+            ScoreOutcome::Approved(c) => assert_eq!(c.score, raw_card.score),
+            ScoreOutcome::Discarded(d) => panic!("expected approval at cutoff {}: {}", pass_cutoff, d.reason),
+        }
+
+        if fail_cutoff > raw_card.score {
+            match score_batch_url(&cand, &content, None, LanguageFilter::Both, DifficultyLevel::Any, fail_cutoff) {
+                ScoreOutcome::Discarded(d) => {
+                    assert!(
+                        d.reason.contains(&format!("abaixo do corte mínimo ({})", fail_cutoff)),
+                        "unexpected discard reason: {}",
+                        d.reason
+                    );
+                }
+                ScoreOutcome::Approved(c) => {
+                    panic!("expected discard below cutoff {}, got approved {}", fail_cutoff, c.score)
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn batch_scoring_with_focus_preserves_topic_discard() {
+        let cand = make_candidate("Homemade Sourdough Bread Recipe", "https://baking.example.com/bread");
+        let content = InspectedContent {
+            body_text: "Mix flour, water, salt and starter, fold dough every thirty minutes, proof overnight and bake in a Dutch oven. ".repeat(10),
+            headings: vec!["Ingredients".into(), "Folding".into(), "Baking".into()],
+            code_blocks: 0,
+            has_transcript: false,
+            detected_language: "EN".into(),
+            estimated_minutes: Some(12),
+            extraction_warnings: vec![],
+        };
+
+        match score_batch_url(
+            &cand,
+            &content,
+            Some("rust ownership"),
+            LanguageFilter::Both,
+            DifficultyLevel::Any,
+            40,
+        ) {
+            ScoreOutcome::Discarded(_) => {}
+            ScoreOutcome::Approved(c) => {
+                panic!("off-topic baking page must be discarded when --foco is rust ownership (score {})", c.score)
+            }
+        }
     }
 }
