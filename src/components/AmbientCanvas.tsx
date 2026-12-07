@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { HarpyEngine } from "../lib/harpyEngine";
 
 interface AmbientParticle {
   x: number;
@@ -122,9 +123,14 @@ export function AmbientCanvas({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const hasResultsRef = useRef(hasResults);
   const onFrameDrawRef = useRef(onFrameDraw);
+  const redrawStaticRef = useRef<(() => void) | null>(null);
 
   hasResultsRef.current = hasResults;
   onFrameDrawRef.current = onFrameDraw;
+
+  useEffect(() => {
+    redrawStaticRef.current?.();
+  }, [hasResults]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -157,6 +163,7 @@ export function AmbientCanvas({
     let particles = createParticles(width, height);
     let sparks: GridSpark[] = [];
     let lastSparkAt = 0;
+    const harpy = new HarpyEngine();
 
     let rafId: number | null = null;
     let paused = document.hidden;
@@ -180,6 +187,7 @@ export function AmbientCanvas({
 
       staticCache = buildStaticCache(width, height, lineColor, bgColor);
       particles = createParticles(width, height);
+      harpy.refreshMetrics(context, width, height);
 
       if (reducedMotion) {
         drawFrame(performance.now(), 0);
@@ -257,7 +265,18 @@ export function AmbientCanvas({
         }
       }
 
-      // Allow Harpy renderer (Etapas 3-4) to draw on the same single 2D canvas
+      // Draw animated Harpy Eagle on the same single 30fps canvas
+      harpy.draw(
+        context,
+        width,
+        height,
+        now,
+        dt,
+        hasResultsRef.current,
+        reducedMotion
+      );
+
+      // Optional external draw hook
       if (onFrameDrawRef.current) {
         onFrameDrawRef.current(
           context,
@@ -321,17 +340,30 @@ export function AmbientCanvas({
       if (!paused) startLoop();
     }
 
+    function handleKeyDown() {
+      harpy.notifyKeyDown(performance.now());
+    }
+
+    redrawStaticRef.current = () => {
+      if (reducedMotion) {
+        drawFrame(performance.now(), 0);
+      }
+    };
+
     resize();
     startLoop();
 
     window.addEventListener("resize", resize);
+    window.addEventListener("keydown", handleKeyDown);
     document.addEventListener("visibilitychange", handleVisibility);
     window.addEventListener("blur", handleBlur);
     window.addEventListener("focus", handleFocus);
 
     return () => {
+      redrawStaticRef.current = null;
       stopLoop();
       window.removeEventListener("resize", resize);
+      window.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("blur", handleBlur);
       window.removeEventListener("focus", handleFocus);
