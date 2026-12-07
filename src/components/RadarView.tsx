@@ -17,6 +17,7 @@ import type {
 } from "../types/crivo";
 import { AsciiBar } from "./AsciiBar";
 import { BoxFrame } from "./BoxFrame";
+import { EditorGutter } from "./EditorGutter";
 import { SearchBar } from "./SearchBar";
 import { TelemetryConsole } from "./TelemetryConsole";
 
@@ -194,8 +195,9 @@ export function RadarView({
           : "animate-header-settle pt-6 space-y-4 pb-20"
       }
     >
+      {isIdleHero && <EditorGutter />}
       {isIdleHero && (
-        <header className="space-y-2">
+        <header data-protect-rect className="space-y-2">
           <h1
             style={{ "--hero-i": 0 } as CSSProperties}
             className="animate-hero-item text-[24px] font-bold text-[var(--fg)] leading-tight tracking-tight"
@@ -212,6 +214,7 @@ export function RadarView({
       )}
 
       <div
+        data-protect-rect
         style={isIdleHero ? ({ "--hero-i": 2 } as CSSProperties) : undefined}
         className={isIdleHero ? "animate-hero-item" : ""}
       >
@@ -343,6 +346,7 @@ export function RadarView({
           ) : (
             <>
               {/* fzf-style dense aligned list */}
+              <div data-protect-rect>
               <BoxFrame
                 title={`resultados (${approved.length})`}
                 typewriterTitle
@@ -472,6 +476,7 @@ export function RadarView({
                   })}
                 </div>
               </BoxFrame>
+              </div>
 
               {/* Details panel ONLY for selected item */}
               {selectedCard && (

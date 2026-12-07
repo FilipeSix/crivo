@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AmbientCanvas } from "./components/AmbientCanvas";
 import { DetailDrawer } from "./components/DetailDrawer";
 import { EstanteView } from "./components/EstanteView";
 import { RadarView } from "./components/RadarView";
@@ -279,8 +280,13 @@ export default function App() {
     }
   }
 
+  const hasResultsOnScreen =
+    renderedView === "radar" && (response?.approved.length ?? 0) > 0;
+
   return (
-    <div className="min-h-screen flex bg-[var(--bg)] text-[var(--fg)]">
+    <div className="min-h-screen flex bg-[var(--bg)] text-[var(--fg)] relative">
+      <AmbientCanvas hasResults={hasResultsOnScreen} />
+
       <Sidebar
         activeView={activeView}
         onSelectView={switchView}
@@ -288,7 +294,7 @@ export default function App() {
         scanning={loading}
       />
 
-      <main className="flex-1 min-w-0 h-screen overflow-y-auto px-6 py-5">
+      <main className="relative z-[1] flex-1 min-w-0 h-screen overflow-y-auto px-6 py-5">
         <div
           key={renderedView}
           className={`max-w-5xl mx-auto ${
