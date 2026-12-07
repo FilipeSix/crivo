@@ -13,79 +13,72 @@ export function HarpySidebarIcon({
 }: HarpySidebarIconProps) {
   return (
     <svg
-      viewBox="0 0 48 48"
-      width="40"
-      height="40"
+      viewBox="0 0 40 40"
+      width="38"
+      height="38"
       fill="none"
       aria-hidden="true"
       data-testid="sidebar-harpy-head"
       className={`shrink-0 select-none ${className}`}
     >
-      {/* Signature Harpy double-fanned crown crest plumes */}
-      <path
-        d="M21 15 L14 6 L19 11 L21 4 L24 12 L28 6 L27 14"
-        stroke="var(--dim)"
-        strokeWidth="1.5"
-        strokeLinecap="square"
-        strokeLinejoin="miter"
-      />
-      {/* Back crest feathers fanning right */}
-      <path
-        d="M27 14 L34 9 M28 17 L36 14"
-        stroke="var(--decor)"
-        strokeWidth="1.35"
-        strokeLinecap="square"
-      />
-
-      {/* Head & neck silhouette */}
-      <path
-        d="M16 17 C17 13.5 22 12.5 27 14.5 C31.5 16.5 34 21 33.5 27.5 L37 39 L15 39 L17.5 30 C16.5 27.5 16 25 16 22.5"
+      {/* Crisp architectural frame with corner ticks */}
+      <rect
+        x="0.75"
+        y="0.75"
+        width="38.5"
+        height="38.5"
         fill="var(--bg-raised)"
-        stroke="var(--fg)"
+        stroke={scanning ? "var(--accent)" : "var(--line)"}
+        strokeWidth="1.25"
+      />
+      <path
+        d="M0.75 6 V0.75 H6 M34 0.75 H39.25 V6 M39.25 34 V39.25 H34 M6 39.25 H0.75 V34"
+        stroke={scanning ? "var(--accent)" : "var(--dim)"}
         strokeWidth="1.5"
+      />
+
+      {/* Sleek swept-back Harpy crest blades (dynamic raptor silhouette, no crown!) */}
+      <path
+        d="M16 14 L8 9 L14 16 L7 15 L14 19"
+        stroke="var(--dim)"
+        strokeWidth="1.4"
+        strokeLinecap="square"
         strokeLinejoin="miter"
       />
 
-      {/* Hooked raptor beak pointing cleanly left */}
+      {/* Fierce geometric Harpy profile facing right */}
       <path
-        d="M16.5 18.5 L9.5 20.5 C7.5 21.2 6.8 23.8 8.2 26.8 L10.6 24.4 L16.5 24.4"
+        d="M14 18 L18 12.5 L26 13.5 L33.5 17.5 L31.5 22 L28.5 19.8 L25.5 20.5 L27 28.5 L12.5 28.5 Z"
         fill="var(--bg)"
         stroke="var(--fg)"
         strokeWidth="1.5"
         strokeLinejoin="miter"
       />
-      {/* Subtle cere / beak line */}
-      <path
-        d="M10.5 22.4 L15.5 22.4"
-        stroke="var(--dim)"
-        strokeWidth="1.1"
-      />
 
-      {/* Fierce brow ridge + piercing Harpy eye */}
+      {/* Sharp brow ridge + fierce angled amber eye */}
       <path
-        d="M17.5 18 L24.5 19.5"
+        d="M20.5 16 L26 17.4"
         stroke="var(--fg)"
-        strokeWidth="1.6"
+        strokeWidth="1.5"
         strokeLinecap="square"
       />
-      <polygon
-        points="19,19.4 23,20 21,22"
-        fill={scanning ? "var(--accent)" : "var(--accent)"}
+      <polygon points="21.5,17.2 25.2,17.8 22.8,19.4" fill="var(--accent)" />
+
+      {/* Hooked beak highlight */}
+      <path
+        d="M27.5 17.5 L32 18.6 L31.2 20.8"
+        stroke="var(--accent)"
+        strokeWidth="1.2"
       />
 
-      {/* Facial ruff & dark Harpy breast collar accent */}
+      {/* Iconic dark Harpy collar chevron */}
       <path
-        d="M25.5 19.5 C27.5 22.5 26.5 27 22.5 29.5"
-        stroke="var(--dim)"
-        strokeWidth="1.25"
-      />
-      <path
-        d="M17 32.5 L24 35 L34.5 31.5"
+        d="M14.5 24.5 L20.5 26.5 L26.2 24.2"
         stroke="var(--accent-dim)"
         strokeWidth="1.5"
       />
       <path
-        d="M16 36.2 L24.5 38.2 L35.8 35"
+        d="M11 32 H29"
         stroke="var(--line)"
         strokeWidth="1.25"
       />

@@ -292,6 +292,10 @@ export default function App() {
         onSelectView={switchView}
         shelfCount={shelfItems.length}
         scanning={loading}
+        shelfItems={shelfItems}
+        collections={collections}
+        lastResponse={response}
+        telemetryEvents={events}
       />
 
       <main className="relative z-[1] flex-1 min-w-0 h-screen overflow-y-auto px-6 py-5">

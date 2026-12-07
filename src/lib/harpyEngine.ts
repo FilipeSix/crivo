@@ -83,7 +83,7 @@ const CORNERS: PerchCorner[] = ["bottom-right", "bottom-left", "top-right"];
 const IDLE_CYCLE_MS = 8200;
 const RESULTS_FLYBY_MS = 24000;
 const TYPING_PAUSE_MS = 1100;
-const SIDEBAR_W = 208;
+const SIDEBAR_W = 240;
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
