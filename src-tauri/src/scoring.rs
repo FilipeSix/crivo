@@ -1100,8 +1100,7 @@ pub fn score_batch_url(
     };
 
     if let Some(mh) = must_have.map(str::trim).filter(|s| !s.is_empty()) {
-        let concepts = extract_concepts(mh, None);
-        let groups: Vec<Vec<String>> = concepts.iter().map(|c| vec![c.clone()]).collect();
+        let groups = crate::text::build_concept_groups(mh, None, None);
         if !groups.is_empty() {
             return match score_candidate_grouped(candidate, content, &groups, language, level) {
                 ScoreOutcome::Discarded(d) => ScoreOutcome::Discarded(d),
@@ -1745,6 +1744,41 @@ mod tests {
             ScoreOutcome::Discarded(_) => {}
             ScoreOutcome::Approved(c) => {
                 panic!("off-topic baking page must be discarded when --foco is rust ownership (score {})", c.score)
+            }
+        }
+    }
+
+    #[test]
+    fn batch_scoring_with_pt_focus_matches_english_guide_bilingually() {
+        let cand = make_candidate(
+            "Algorithms and Data Structures Handbook",
+            "https://docs.python.org/algorithms-data-structures",
+        );
+        let content = InspectedContent {
+            body_text: "This practical guide teaches algorithms and data structures including trees, hash maps, graphs, sorting, and Big-O complexity with runnable code examples. ".repeat(12),
+            headings: vec![
+                "Data Structures".into(),
+                "Graph Algorithms".into(),
+                "Sorting".into(),
+            ],
+            code_blocks: 4,
+            has_transcript: false,
+            detected_language: "EN".into(),
+            estimated_minutes: Some(20),
+            extraction_warnings: vec![],
+        };
+
+        match score_batch_url(
+            &cand,
+            &content,
+            Some("estruturas de dados algoritmos"),
+            LanguageFilter::Both,
+            DifficultyLevel::Any,
+            55,
+        ) {
+            ScoreOutcome::Approved(card) => assert!(card.score >= 55),
+            ScoreOutcome::Discarded(d) => {
+                panic!("EN algorithms & data structures guide should match PT --foco bilingually: {}", d.reason)
             }
         }
     }

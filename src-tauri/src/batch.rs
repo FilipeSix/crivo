@@ -25,11 +25,32 @@ pub struct PreparedBatch {
     pub truncated_count: usize,
 }
 
-fn url_regex() -> &'static Regex {
+fn href_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r#"(?i)https?://[^\s<>"'`]+"#).expect("valid batch URL regex")
+        Regex::new(r#"(?i)href\s*=\s*(?:"([^"]*)"|'([^']*)')"#).expect("valid href regex")
     })
+}
+
+fn markdown_link_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r#"\[[^\]]*\]\((https?://[^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)"#)
+            .expect("valid markdown link regex")
+    })
+}
+
+fn bare_url_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r#"(?i)https?://[^\s<>"'`]+"#).expect("valid bare URL regex")
+    })
+}
+
+fn blank_span(buf: &mut [u8], start: usize, end: usize) {
+    for b in &mut buf[start..end] {
+        *b = b' ';
+    }
 }
 
 fn trim_url_trailing_punctuation(raw: &str) -> String {
@@ -57,13 +78,84 @@ fn trim_url_trailing_punctuation(raw: &str) -> String {
     s
 }
 
+fn split_bare_csv_urls(token: &str, base_offset: usize) -> Vec<(usize, String)> {
+    // Split chained CSV URLs like "https://a.com,https://b.com"
+    let mut parts: Vec<(usize, &str)> = Vec::new();
+    let lower = token.to_ascii_lowercase();
+    let mut seg_start = 0usize;
+    let bytes = lower.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b','
+            && (lower[i + 1..].starts_with("http://") || lower[i + 1..].starts_with("https://"))
+        {
+            parts.push((base_offset + seg_start, &token[seg_start..i]));
+            seg_start = i + 1;
+        }
+        i += 1;
+    }
+    parts.push((base_offset + seg_start, &token[seg_start..]));
+
+    // For each segment without a query string, stop at the first comma (CSV column delimiter like "https://a.com/,rust")
+    parts
+        .into_iter()
+        .map(|(off, seg)| {
+            let sliced = if !seg.contains('?') {
+                seg.split(',').next().unwrap_or(seg)
+            } else {
+                seg
+            };
+            (off, sliced.to_string())
+        })
+        .collect()
+}
+
 pub fn extract_batch_urls(raw_input: &str) -> ExtractedUrls {
+    let mut masked = raw_input.as_bytes().to_vec();
+    let mut found: Vec<(usize, String)> = Vec::new();
+
+    // 1. HTML href="..." / href='...' — keep only http(s) targets and mask ALL href attributes
+    //    so javascript:/chrome:/place: bookmarklets never leak inner http(s) substrings.
+    let pass1_text = String::from_utf8_lossy(&masked).into_owned();
+    for cap in href_regex().captures_iter(&pass1_text) {
+        let full = cap.get(0).unwrap();
+        let val = cap
+            .get(1)
+            .or_else(|| cap.get(2))
+            .map(|m| m.as_str().trim())
+            .unwrap_or("");
+        let lower_val = val.to_ascii_lowercase();
+        if lower_val.starts_with("http://") || lower_val.starts_with("https://") {
+            found.push((full.start(), val.to_string()));
+        }
+        blank_span(&mut masked, full.start(), full.end());
+    }
+
+    // 2. Markdown [label](url) — extract target URL (supporting balanced parens) and mask entire span
+    //    so [https://...](https://...) is neither merged nor double-counted.
+    let pass2_text = String::from_utf8_lossy(&masked).into_owned();
+    for cap in markdown_link_regex().captures_iter(&pass2_text) {
+        let full = cap.get(0).unwrap();
+        if let Some(url_m) = cap.get(1) {
+            found.push((full.start(), url_m.as_str().to_string()));
+        }
+        blank_span(&mut masked, full.start(), full.end());
+    }
+
+    // 3. Remaining bare URLs (handling CSV comma delimiters while preserving query-string commas).
+    let pass3_text = String::from_utf8_lossy(&masked).into_owned();
+    for m in bare_url_regex().find_iter(&pass3_text) {
+        found.extend(split_bare_csv_urls(m.as_str(), m.start()));
+    }
+
+    found.sort_by_key(|(offset, _)| *offset);
+
     let mut seen = HashSet::new();
     let mut unique_urls = Vec::new();
     let mut duplicate_count = 0usize;
 
-    for m in url_regex().find_iter(raw_input) {
-        let cleaned = trim_url_trailing_punctuation(m.as_str());
+    for (_, raw) in found {
+        let cleaned = trim_url_trailing_punctuation(&raw);
         if !is_safe_http_url(&cleaned) {
             continue;
         }
@@ -203,5 +295,29 @@ mod tests {
             infer_format_from_url("https://docs.rs/tokio"),
             MaterialFormat::Guide
         );
+    }
+
+    #[test]
+    fn handles_csv_rows_markdown_url_anchor_and_bookmarklets() {
+        let raw = r#"
+            Title,https://doc.rust-lang.org/book/,rust
+            https://a.example.com/guide,https://b.example.com/notes
+            [https://tokio.rs/tokio/tutorial](https://tokio.rs/tokio/tutorial)
+            <DT><A HREF="javascript:window.open('https://web.archive.org/save/')">Archive</A>
+            <DT><A HREF="place:sort=8&maxResults=10">Most Visited</A>
+            https://example.org/search?tags=rust,async
+        "#;
+        let out = extract_batch_urls(raw);
+        assert_eq!(
+            out.unique_urls,
+            vec![
+                "https://doc.rust-lang.org/book/",
+                "https://a.example.com/guide",
+                "https://b.example.com/notes",
+                "https://tokio.rs/tokio/tutorial",
+                "https://example.org/search?tags=rust,async",
+            ]
+        );
+        assert_eq!(out.duplicate_count, 0);
     }
 }

@@ -56,6 +56,26 @@ describe("Batch URL extraction & SearchBar Lote panel", () => {
     expect(out.duplicateCount).toBe(1);
   });
 
+  it("handles CSV columns, Markdown [url](url) links, and javascript: bookmarklets cleanly", () => {
+    const raw = `
+      Title,https://doc.rust-lang.org/book/,rust
+      https://a.example.com/guide,https://b.example.com/notes
+      [https://tokio.rs/tokio/tutorial](https://tokio.rs/tokio/tutorial)
+      <DT><A HREF="javascript:window.open('https://web.archive.org/save/')">Archive</A>
+      <DT><A HREF="place:sort=8&maxResults=10">Most Visited</A>
+      https://example.org/search?tags=rust,async
+    `;
+    const out = extractBatchUrls(raw);
+    expect(out.uniqueUrls).toEqual([
+      "https://doc.rust-lang.org/book/",
+      "https://a.example.com/guide",
+      "https://b.example.com/notes",
+      "https://tokio.rs/tokio/tutorial",
+      "https://example.org/search?tags=rust,async",
+    ]);
+    expect(out.duplicateCount).toBe(0);
+  });
+
   it("applies skipAlreadySaved before the 30-URL cap for wave triage", () => {
     const raw = Array.from(
       { length: 40 },
@@ -192,6 +212,37 @@ describe("Batch URL extraction & SearchBar Lote panel", () => {
       skipAlreadySaved: true,
       autoSaveCollection: "Rust Async",
     });
+  });
+
+  it("does not trigger main search when pressing Enter inside the auto-save collection input", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+    const onInspectUrl = vi.fn();
+    const onInspectBatch = vi.fn();
+
+    render(
+      <SearchBar
+        loading={false}
+        savedUrls={new Set()}
+        collections={["Rust"]}
+        onSearch={onSearch}
+        onInspectUrl={onInspectUrl}
+        onInspectBatch={onInspectBatch}
+      />
+    );
+
+    const mainInput = screen.getByPlaceholderText(/o que você quer aprender/i);
+    await user.type(mainInput, "python do zero");
+
+    await user.click(screen.getByRole("button", { name: /lote/i }));
+    await user.click(
+      screen.getByRole("checkbox", { name: /auto-salvar aprovados/i })
+    );
+    const colInput = screen.getByPlaceholderText(/nome da coleção/i);
+    await user.type(colInput, " Estudo{enter}");
+
+    expect(onSearch).not.toHaveBeenCalled();
+    expect(onInspectUrl).not.toHaveBeenCalled();
   });
 });
 

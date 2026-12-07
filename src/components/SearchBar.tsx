@@ -664,6 +664,14 @@ export function SearchBar({
                         list="crivo-batch-collections"
                         value={autoSaveCollection}
                         onChange={(e) => setAutoSaveCollection(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            if (e.ctrlKey || e.metaKey) {
+                              handleRunBatch();
+                            }
+                          }
+                        }}
                         placeholder="Nome da coleção"
                         className="h-7 w-36 rounded-[6px] border border-[var(--line-strong)] bg-[var(--bg-card)] px-2 text-[12px] text-[var(--fg)] placeholder-[var(--muted)] focus:outline-none focus:border-[var(--accent-dim)]"
                       />
