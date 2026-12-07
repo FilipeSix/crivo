@@ -345,7 +345,7 @@ export class HarpyEngine {
 
     for (const cell of pose.cells) {
       let glyph = cell.ch;
-      let cellAlpha = baseAlpha * (0.55 + cell.bright * 0.45);
+      let cellAlpha = baseAlpha * (0.72 + cell.bright * 0.28);
       let useAccent = false;
 
       if (materializeAgeMs !== null) {
@@ -514,7 +514,7 @@ export class HarpyEngine {
           p0.y,
           1,
           0,
-          true,
+          false,
           0.1,
           null
         );
@@ -587,8 +587,8 @@ export class HarpyEngine {
         }
       } else {
         // Full 8.0s cycle (Section 3.2)
-        // Face inward toward the center when perched on the right
-        const perchFlipX = c.corner !== "bottom-left";
+        // drawPerchedHarpy faces left naturally: flip only when perched on bottom-left
+        const perchFlipX = c.corner === "bottom-left";
 
         if (age < 900) {
           // 0.0–0.9s: Materialize cell-by-cell through · ░ ▒ ▓ █
@@ -600,7 +600,7 @@ export class HarpyEngine {
             1,
             0,
             perchFlipX,
-            0.14,
+            0.16,
             age
           );
         } else if (age < 3200) {
@@ -621,7 +621,7 @@ export class HarpyEngine {
             1,
             0,
             perchFlipX,
-            0.14,
+            0.16,
             null
           );
         } else if (age < 3900) {
@@ -638,8 +638,8 @@ export class HarpyEngine {
             c.p0.y + liftY,
             1,
             0,
-            perchFlipX,
-            0.16,
+            !perchFlipX,
+            0.18,
             null
           );
 
@@ -683,7 +683,7 @@ export class HarpyEngine {
             scale,
             tilt,
             flipX,
-            0.19,
+            0.21,
             null
           );
 
