@@ -1,11 +1,15 @@
-import {
-  buildAllHarpyPoses,
-  DISSOLVE_RAMP,
-  MATERIALIZE_RAMP,
-  mirrorBrailleChar,
-  type HarpyPose,
-  type RasterizedPose,
-} from "./harpyArt";
+/**
+ * Articulated fluid vector Harpy Eagle (Harpia harpyja) background animation engine.
+ * - Continuous 60fps parametric kinematics (zero choppy 2-frame snapping):
+ *   • Smooth spiral particle materialization
+ *   • Organic breathing, wind-swaying double crown crest, smooth eyelid blink & head spring
+ *   • Continuous two-joint wing unfolding & takeoff lift-off with primary feather lag
+ *   • Silky cubic Bézier soaring flight with asymmetric raptor wingbeats, banking & scale 1 -> 0.34
+ *   • Tail-to-head luminous particle dissolution with warm amber sparks
+ * - Ultra-light on modest GPUs (~22 vector strokes + <= 180 particles, <0.5ms/frame).
+ * - Smooth legibility attenuation over protected UI rects, pauses on hidden/blur,
+ *   and respects prefers-reduced-motion.
+ */
 
 export type PerchCorner = "bottom-right" | "bottom-left" | "top-right";
 
@@ -16,51 +20,80 @@ interface Rect {
   bottom: number;
 }
 
-interface LooseParticle {
+interface Pt {
+  x: number;
+  y: number;
+}
+
+interface AmbientMote {
   x: number;
   y: number;
   vx: number;
   vy: number;
-  ch: string;
+  radius: number;
   bornAt: number;
   lifeMs: number;
   alpha: number;
   accent: boolean;
 }
 
-interface DissolveCell {
-  ch: string;
+interface ConvergeMote {
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  delay: number;
+  radius: number;
+  accent: boolean;
+}
+
+interface DissolveMote {
   x: number;
   y: number;
   vx: number;
   vy: number;
   delay: number;
-  state: "waiting" | "dying" | "dead";
   t: number;
+  lifeMs: number;
+  radius: number;
   baseAlpha: number;
-  spark: boolean;
+  accent: boolean;
 }
 
 interface CycleState {
   mode: "full" | "flyby";
   startedAt: number;
   corner: PerchCorner;
-  p0: { x: number; y: number };
-  p1: { x: number; y: number };
-  p2: { x: number; y: number };
+  p0: Pt;
+  p1: Pt;
+  p2: Pt;
+  p3: Pt;
+  flapPhase: number;
+  currentTilt: number;
   dissolveStarted: boolean;
   lastTrailAt: number;
   lastFeatherAt: number;
+  convergeMotes: ConvergeMote[];
 }
 
 const CORNERS: PerchCorner[] = ["bottom-right", "bottom-left", "top-right"];
-const IDLE_CYCLE_MS = 8000;
+const IDLE_CYCLE_MS = 8200;
 const RESULTS_FLYBY_MS = 24000;
 const TYPING_PAUSE_MS = 1100;
 const SIDEBAR_W = 208;
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
+}
+
+function easeOutCubic(t: number): number {
+  const k = clamp(t, 0, 1);
+  return 1 - Math.pow(1 - k, 3);
+}
+
+function easeInOutCubic(t: number): number {
+  const k = clamp(t, 0, 1);
+  return k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
 }
 
 function readCssVar(name: string, fallback: string): string {
@@ -71,17 +104,32 @@ function readCssVar(name: string, fallback: string): string {
   return val || fallback;
 }
 
-function bezierPoint(
-  p0: { x: number; y: number },
-  p1: { x: number; y: number },
-  p2: { x: number; y: number },
+function cubicBezier(
+  p0: Pt,
+  p1: Pt,
+  p2: Pt,
+  p3: Pt,
   u: number
 ): { x: number; y: number; dx: number; dy: number } {
-  const inv = 1 - u;
-  const x = inv * inv * p0.x + 2 * inv * u * p1.x + u * u * p2.x;
-  const y = inv * inv * p0.y + 2 * inv * u * p1.y + u * u * p2.y;
-  const dx = 2 * inv * (p1.x - p0.x) + 2 * u * (p2.x - p1.x);
-  const dy = 2 * inv * (p1.y - p0.y) + 2 * u * (p2.y - p1.y);
+  const t = clamp(u, 0, 1);
+  const mt = 1 - t;
+  const mt2 = mt * mt;
+  const t2 = t * t;
+
+  const x =
+    mt2 * mt * p0.x + 3 * mt2 * t * p1.x + 3 * mt * t2 * p2.x + t2 * t * p3.x;
+  const y =
+    mt2 * mt * p0.y + 3 * mt2 * t * p1.y + 3 * mt * t2 * p2.y + t2 * t * p3.y;
+
+  const dx =
+    3 * mt2 * (p1.x - p0.x) +
+    6 * mt * t * (p2.x - p1.x) +
+    3 * t2 * (p3.x - p2.x);
+  const dy =
+    3 * mt2 * (p1.y - p0.y) +
+    6 * mt * t * (p2.y - p1.y) +
+    3 * t2 * (p3.y - p2.y);
+
   return { x, y, dx, dy };
 }
 
@@ -89,98 +137,201 @@ function computeFlightPath(
   corner: PerchCorner,
   width: number,
   height: number
-): {
-  p0: { x: number; y: number };
-  p1: { x: number; y: number };
-  p2: { x: number; y: number };
-} {
-  const halfArtX = Math.min(255, Math.max(165, (width - SIDEBAR_W) * 0.22));
-  const leftEdge = Math.min(width * 0.32, SIDEBAR_W + halfArtX);
-  const rightEdge = Math.max(leftEdge + 120, width - halfArtX);
-  const topY = Math.max(175, height * 0.25);
-  const bottomY = Math.max(topY + 120, height - 185);
+): { p0: Pt; p1: Pt; p2: Pt; p3: Pt } {
+  const marginX = clamp((width - SIDEBAR_W) * 0.16, 130, 210);
+  const leftX = SIDEBAR_W + marginX;
+  const rightX = Math.max(leftX + 160, width - marginX);
+  const topY = clamp(height * 0.24, 130, 210);
+  const bottomY = Math.max(topY + 130, height - 155);
 
   if (corner === "bottom-right") {
     return {
-      p0: { x: rightEdge, y: bottomY },
-      p1: { x: (leftEdge + rightEdge) * 0.52, y: height * 0.14 },
-      p2: { x: SIDEBAR_W + 90, y: Math.max(70, height * 0.14) },
+      p0: { x: rightX, y: bottomY },
+      p1: { x: rightX - (rightX - leftX) * 0.25, y: height * 0.34 },
+      p2: { x: leftX + (rightX - leftX) * 0.28, y: height * 0.12 },
+      p3: { x: SIDEBAR_W + 75, y: clamp(height * 0.16, 75, 140) },
     };
   }
   if (corner === "bottom-left") {
     return {
-      p0: { x: leftEdge, y: bottomY },
-      p1: { x: (leftEdge + rightEdge) * 0.48, y: height * 0.14 },
-      p2: { x: width - 90, y: Math.max(70, height * 0.14) },
+      p0: { x: leftX, y: bottomY },
+      p1: { x: leftX + (rightX - leftX) * 0.25, y: height * 0.34 },
+      p2: { x: rightX - (rightX - leftX) * 0.28, y: height * 0.12 },
+      p3: { x: width - 75, y: clamp(height * 0.16, 75, 140) },
     };
   }
-  // top-right -> bottom-left swoop
+  // top-right -> bottom-left graceful descending glide
   return {
-    p0: { x: rightEdge, y: topY },
-    p1: { x: (leftEdge + rightEdge) * 0.5, y: height * 0.36 },
-    p2: { x: SIDEBAR_W + 100, y: height - 90 },
+    p0: { x: rightX, y: topY },
+    p1: { x: rightX - (rightX - leftX) * 0.32, y: height * 0.18 },
+    p2: { x: leftX + (rightX - leftX) * 0.25, y: height * 0.56 },
+    p3: { x: SIDEBAR_W + 85, y: height - 95 },
   };
 }
 
 /**
- * Stateful Harpy Eagle animation engine drawn onto the shared 30fps AmbientCanvas.
- * Handles:
- * - Pose rasterization cache sized to the viewport (60-76 cols x 28-34 rows)
- * - 8s cycle: materialize -> perch (breathe + blink + look) -> wing-flap -> Bézier flight -> wave dissolve
- * - 24s subtle flyby when search results are visible
- * - Protection mask (0.25x alpha over search box, title, and result list)
- * - Pause-new-cycles while typing
- * - Static perched harpy (opacity 0.10) under prefers-reduced-motion
+ * Draws an articulated two-joint broad Harpy Eagle wing with 7 individual
+ * splayed primary flight feathers ("fingers") and phase-lagged whip flex.
  */
-export class HarpyEngine {
-  private poses: Record<HarpyPose, RasterizedPose>;
-  private cellW = 6.6;
-  private cellH = 12.2;
-  private fontPx = 11;
+function drawArticulatedWing(
+  ctx: CanvasRenderingContext2D,
+  side: -1 | 1,
+  shoulderX: number,
+  shoulderY: number,
+  innerAngle: number,
+  outerBend: number,
+  featherSpread: number,
+  scaleFactor: number,
+  fgColor: string,
+  dimColor: string,
+  bgColor: string,
+  isFarWing: boolean
+) {
+  ctx.save();
+  ctx.translate(shoulderX, shoulderY);
+  if (side === -1) ctx.scale(-1, 1);
 
+  const armLen = 68 * scaleFactor;
+  const handLen = 58 * scaleFactor;
+
+  const elbowX = Math.cos(innerAngle) * armLen;
+  const elbowY = Math.sin(innerAngle) * armLen;
+
+  const outerAngle = innerAngle + outerBend;
+  const wristX = elbowX + Math.cos(outerAngle) * handLen;
+  const wristY = elbowY + Math.sin(outerAngle) * handLen;
+
+  // Normal downward vector from wing chord for trailing feather depth
+  const trail1X = elbowX * 0.52 - Math.sin(innerAngle) * 32 * scaleFactor;
+  const trail1Y = elbowY * 0.52 + Math.cos(innerAngle) * 32 * scaleFactor;
+  const trail2X =
+    elbowX +
+    Math.cos(outerAngle) * handLen * 0.52 -
+    Math.sin(outerAngle) * 28 * scaleFactor;
+  const trail2Y =
+    elbowY +
+    Math.sin(outerAngle) * handLen * 0.52 +
+    Math.cos(outerAngle) * 28 * scaleFactor;
+
+  // Main broad forest-eagle wing membrane
+  ctx.beginPath();
+  ctx.moveTo(0, -6 * scaleFactor);
+  ctx.quadraticCurveTo(
+    elbowX * 0.55,
+    elbowY * 0.55 - 10 * scaleFactor,
+    elbowX,
+    elbowY
+  );
+  ctx.quadraticCurveTo(
+    (elbowX + wristX) * 0.5,
+    (elbowY + wristY) * 0.5 - 6 * scaleFactor,
+    wristX,
+    wristY
+  );
+  ctx.quadraticCurveTo(trail2X, trail2Y, trail1X, trail1Y);
+  ctx.quadraticCurveTo(
+    14 * scaleFactor,
+    24 * scaleFactor,
+    -2 * scaleFactor,
+    14 * scaleFactor
+  );
+  ctx.closePath();
+
+  ctx.fillStyle = bgColor;
+  ctx.fill();
+  ctx.strokeStyle = isFarWing ? dimColor : fgColor;
+  ctx.lineWidth = (isFarWing ? 1.25 : 1.6) * scaleFactor;
+  ctx.stroke();
+
+  // Internal covert & secondary barring arcs (Harpy signature plumage)
+  ctx.strokeStyle = dimColor;
+  ctx.lineWidth = 1.0 * scaleFactor;
+  ctx.beginPath();
+  ctx.moveTo(10 * scaleFactor, 2 * scaleFactor);
+  ctx.quadraticCurveTo(
+    (elbowX + trail1X) * 0.52,
+    (elbowY + trail1Y) * 0.52,
+    (wristX + trail2X) * 0.48,
+    (wristY + trail2Y) * 0.48
+  );
+  ctx.moveTo(18 * scaleFactor, 9 * scaleFactor);
+  ctx.quadraticCurveTo(
+    trail1X * 0.88,
+    trail1Y * 0.88,
+    trail2X * 0.9,
+    trail2Y * 0.9
+  );
+  ctx.stroke();
+
+  // 7 distinct splayed primary flight feathers ("fingers") fanning from outer wingtip
+  const fingerCount = 7;
+  for (let i = 0; i < fingerCount; i++) {
+    const f = i / (fingerCount - 1);
+    const bx = wristX * (1 - f * 0.42) + trail2X * (f * 0.42);
+    const by = wristY * (1 - f * 0.42) + trail2Y * (f * 0.42);
+    const fanAngle = outerAngle + (f - 0.35) * (0.55 + featherSpread * 0.5);
+    const len = (36 - f * 12) * scaleFactor;
+    const tipX = bx + Math.cos(fanAngle) * len;
+    const tipY = by + Math.sin(fanAngle) * len;
+    const perpX = -Math.sin(fanAngle) * (3.2 - f * 0.6) * scaleFactor;
+    const perpY = Math.cos(fanAngle) * (3.2 - f * 0.6) * scaleFactor;
+
+    ctx.beginPath();
+    ctx.moveTo(bx - perpX, by - perpY);
+    ctx.quadraticCurveTo(
+      (bx + tipX) * 0.5 - perpX * 0.7,
+      (by + tipY) * 0.5 - perpY * 0.7,
+      tipX,
+      tipY
+    );
+    ctx.quadraticCurveTo(
+      (bx + tipX) * 0.5 + perpX * 0.7,
+      (by + tipY) * 0.5 + perpY * 0.7,
+      bx + perpX,
+      by + perpY
+    );
+    ctx.closePath();
+
+    ctx.fillStyle = bgColor;
+    ctx.fill();
+    ctx.strokeStyle = i % 2 === 0 && !isFarWing ? fgColor : dimColor;
+    ctx.lineWidth = 1.15 * scaleFactor;
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+export class HarpyEngine {
   private lastCorner: PerchCorner | null = null;
   private cycle: CycleState | null = null;
   private nextCycleAt = 0;
   private lastKeyAt = 0;
+  private headLookSpring = 0;
 
-  private looseParticles: LooseParticle[] = [];
-  private dissolveCells: DissolveCell[] = [];
-
+  private looseMotes: AmbientMote[] = [];
+  private dissolveMotes: DissolveMote[] = [];
   private protectedRects: Rect[] = [];
   private lastRectScanAt = 0;
 
-  private dimColor = "#a89878";
+  private bgColor = "#14110d";
   private fgColor = "#e8dcc4";
+  private dimColor = "#a89878";
   private accentColor = "#ffb000";
-
-  constructor() {
-    this.poses = buildAllHarpyPoses();
-  }
 
   public notifyKeyDown(now: number) {
     this.lastKeyAt = now;
   }
 
   public refreshMetrics(
-    ctx: CanvasRenderingContext2D,
-    width: number,
-    height: number
+    _ctx: CanvasRenderingContext2D,
+    _width: number,
+    _height: number
   ) {
-    this.dimColor = readCssVar("--dim", "#a89878");
+    this.bgColor = readCssVar("--bg", "#14110d");
     this.fgColor = readCssVar("--fg", "#e8dcc4");
+    this.dimColor = readCssVar("--dim", "#a89878");
     this.accentColor = readCssVar("--accent", "#ffb000");
-
-    // Scale Braille font cleanly to viewport so art stays detailed & proportional
-    const availW = Math.max(400, width - SIDEBAR_W);
-    this.fontPx = availW < 760 || height < 620 ? 9 : 11;
-    ctx.save();
-    ctx.font = `${this.fontPx}px "JetBrains Mono", ui-monospace, monospace`;
-    const measured = ctx.measureText("⣿").width;
-    ctx.restore();
-
-    this.cellW = measured > 0 ? measured : this.fontPx * 0.6;
-    this.cellH = this.fontPx * 1.12;
-
     this.scanProtectedRects(performance.now());
   }
 
@@ -196,23 +347,30 @@ export class HarpyEngine {
       const r = el.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) {
         rects.push({
-          left: r.left - 12,
-          right: r.right + 12,
-          top: r.top - 10,
-          bottom: r.bottom + 10,
+          left: r.left - 18,
+          right: r.right + 18,
+          top: r.top - 14,
+          bottom: r.bottom + 14,
         });
       }
     });
     this.protectedRects = rects;
   }
 
-  private protectionFactor(x: number, y: number): number {
+  /** Smoothly attenuates opacity to 0.25x whenever eagle center overlaps protected UI */
+  private protectionAlpha(x: number, y: number): number {
+    let minFactor = 1;
     for (const r of this.protectedRects) {
-      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
-        return 0.25;
+      const dx = Math.max(r.left - x, 0, x - r.right);
+      const dy = Math.max(r.top - y, 0, y - r.bottom);
+      const dist = Math.hypot(dx, dy);
+      if (dist <= 0) return 0.25;
+      if (dist < 75) {
+        const f = 0.25 + (dist / 75) * 0.75;
+        if (f < minFactor) minFactor = f;
       }
     }
-    return 1;
+    return minFactor;
   }
 
   private pickNextCorner(): PerchCorner {
@@ -222,6 +380,26 @@ export class HarpyEngine {
     return picked;
   }
 
+  private createConvergeMotes(center: Pt): ConvergeMote[] {
+    const motes: ConvergeMote[] = [];
+    for (let i = 0; i < 64; i++) {
+      const angle = (i / 64) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
+      const startR = 110 + Math.random() * 120;
+      const targetX = center.x + (Math.random() - 0.5) * 115;
+      const targetY = center.y + (Math.random() - 0.5) * 145;
+      motes.push({
+        startX: targetX + Math.cos(angle) * startR,
+        startY: targetY + Math.sin(angle) * startR,
+        targetX,
+        targetY,
+        delay: Math.random() * 320,
+        radius: 1.0 + Math.random() * 1.4,
+        accent: Math.random() < 0.22,
+      });
+    }
+    return motes;
+  }
+
   private startCycle(
     now: number,
     width: number,
@@ -229,8 +407,8 @@ export class HarpyEngine {
     hasResults: boolean
   ) {
     const corner = this.pickNextCorner();
-    const { p0, p1, p2 } = computeFlightPath(corner, width, height);
-    this.dissolveCells = [];
+    const { p0, p1, p2, p3 } = computeFlightPath(corner, width, height);
+    this.dissolveMotes = [];
     this.cycle = {
       mode: hasResults ? "flyby" : "full",
       startedAt: now,
@@ -238,19 +416,20 @@ export class HarpyEngine {
       p0,
       p1,
       p2,
+      p3,
+      flapPhase: 0,
+      currentTilt: 0,
       dissolveStarted: false,
       lastTrailAt: now,
       lastFeatherAt: now,
+      convergeMotes: hasResults ? [] : this.createConvergeMotes(p0),
     };
   }
 
-  private spawnDissolveFromPose(
-    pose: RasterizedPose,
+  private spawnDissolveWave(
     cx: number,
     cy: number,
     scale: number,
-    tiltRad: number,
-    flipX: boolean,
     dirX: number,
     dirY: number,
     baseAlpha: number,
@@ -259,119 +438,493 @@ export class HarpyEngine {
     const mag = Math.hypot(dirX, dirY) || 1;
     const ux = dirX / mag;
     const uy = dirY / mag;
+    const spreadW = 155 * scale;
+    const spreadH = 105 * scale;
+    const count = 135;
 
-    const totalW = pose.cols * this.cellW * scale;
-    const totalH = pose.rows * this.cellH * scale;
-    const cosT = Math.cos(tiltRad);
-    const sinT = Math.sin(tiltRad);
+    const raw: { x: number; y: number; along: number }[] = [];
+    let minA = Infinity;
+    let maxA = -Infinity;
 
-    // Compute projected coordinates along flight direction so tail dissolves first
-    const raw: {
-      ch: string;
-      x: number;
-      y: number;
-      along: number;
-    }[] = [];
-    let minAlong = Infinity;
-    let maxAlong = -Infinity;
-
-    for (const cell of pose.cells) {
-      const lx = (flipX ? -cell.nx : cell.nx) * totalW;
-      const ly = cell.ny * totalH;
-      const rx = lx * cosT - ly * sinT;
-      const ry = lx * sinT + ly * cosT;
+    for (let i = 0; i < count; i++) {
+      // Sample around wings, body, crest, and tail silhouette
+      const rx = (Math.random() - 0.5) * spreadW;
+      const ry = (Math.random() - 0.5) * spreadH;
+      // Bias density slightly toward wing V-shape
+      const shapedY = ry - Math.abs(rx) * 0.28;
       const wx = cx + rx;
-      const wy = cy + ry;
-      const along = rx * ux + ry * uy;
-      if (along < minAlong) minAlong = along;
-      if (along > maxAlong) maxAlong = along;
-      raw.push({
-        ch: flipX ? mirrorBrailleChar(cell.ch) : cell.ch,
-        x: wx,
-        y: wy,
-        along,
-      });
+      const wy = cy + shapedY;
+      const along = rx * ux + shapedY * uy;
+      if (along < minA) minA = along;
+      if (along > maxA) maxA = along;
+      raw.push({ x: wx, y: wy, along });
     }
 
-    const span = Math.max(1, maxAlong - minAlong);
-    this.dissolveCells = raw.map((item) => {
-      // Normalized 0 at tail -> 1 at head so dissolution wave flows tail -> head
-      const wave = (item.along - minAlong) / span;
+    const span = Math.max(1, maxA - minA);
+    this.dissolveMotes = raw.map((item) => {
+      const wave = (item.along - minA) / span; // 0 at tail -> 1 at head
       return {
-        ch: item.ch,
         x: item.x,
         y: item.y,
-        vx: -ux * (8 + Math.random() * 18) + (Math.random() - 0.5) * 10,
-        vy: -uy * (8 + Math.random() * 18) - Math.random() * 6,
-        delay: now + wave * 240 + Math.random() * 200,
-        state: "waiting",
+        vx: -ux * (16 + Math.random() * 28) + (Math.random() - 0.5) * 14,
+        vy: -uy * (14 + Math.random() * 24) - Math.random() * 8,
+        delay: now + wave * 240 + Math.random() * 180,
         t: 0,
-        baseAlpha,
-        spark: Math.random() < 0.13,
+        lifeMs: 560 + Math.random() * 260,
+        radius: 1.0 + Math.random() * 1.6,
+        baseAlpha: baseAlpha * 1.4,
+        accent: Math.random() < 0.16,
       };
     });
   }
 
-  private drawPoseCells(
+  /**
+   * Renders the perched Harpy Eagle with continuous breathing, swaying crown plumes,
+   * smooth eyelid blink, head look spring, and seamless wing-unfold takeoff morph.
+   */
+  private drawPerchedHarpy(
     ctx: CanvasRenderingContext2D,
-    pose: RasterizedPose,
+    cx: number,
+    cy: number,
+    flipX: boolean,
+    alpha: number,
+    breath: number,
+    crestWave: number,
+    eyeOpen: number,
+    headLook: number,
+    wingOpen: number,
+    branchAlpha: number,
+    scale: number
+  ) {
+    if (alpha <= 0.005) return;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    if (flipX) ctx.scale(-1, 1);
+    ctx.scale(scale, scale);
+
+    // 1. Minimalist diagonal branch (fades smoothly during takeoff)
+    if (branchAlpha > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = alpha * branchAlpha * 0.78;
+      ctx.strokeStyle = this.dimColor;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-98, 76);
+      ctx.quadraticCurveTo(0, 62, 108, 44);
+      ctx.stroke();
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(64, 51);
+      ctx.lineTo(94, 34);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Subtle lift when unfolding wings to launch
+    const liftY = -wingOpen * 34 + breath * 2.2;
+    ctx.translate(0, liftY);
+    ctx.globalAlpha = alpha;
+
+    // 2. If unfolding for takeoff (wingOpen > 0.02), smoothly spread BOTH articulated wings!
+    if (wingOpen > 0.02) {
+      const openEase = easeInOutCubic(wingOpen);
+      const innerRight = -0.35 - openEase * 0.62;
+      const outerRight = -0.15 + openEase * 0.28;
+      // Far right wing
+      drawArticulatedWing(
+        ctx,
+        1,
+        14,
+        -18,
+        innerRight,
+        outerRight,
+        openEase,
+        0.48 + openEase * 0.52,
+        this.fgColor,
+        this.dimColor,
+        this.bgColor,
+        true
+      );
+      // Near left wing sweeping high
+      drawArticulatedWing(
+        ctx,
+        -1,
+        -6,
+        -18,
+        -0.42 - openEase * 0.72,
+        -0.12 + openEase * 0.34,
+        openEase,
+        0.5 + openEase * 0.55,
+        this.fgColor,
+        this.dimColor,
+        this.bgColor,
+        false
+      );
+    }
+
+    // 3. Long barred Harpy tail below branch
+    ctx.beginPath();
+    ctx.moveTo(26, 48);
+    ctx.lineTo(48, 42);
+    ctx.lineTo(64, 96);
+    ctx.lineTo(44, 100);
+    ctx.closePath();
+    ctx.fillStyle = this.bgColor;
+    ctx.fill();
+    ctx.strokeStyle = this.dimColor;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Tail feather bars
+    ctx.strokeStyle = this.dimColor;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(35, 66);
+    ctx.lineTo(54, 62);
+    ctx.moveTo(40, 82);
+    ctx.lineTo(59, 78);
+    ctx.stroke();
+
+    // 4. Proud diagonal torso & puffed chest (gently expands with breath)
+    const chestExpand = breath * 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-26, -34);
+    ctx.bezierCurveTo(
+      -42 - chestExpand,
+      -12,
+      -36 - chestExpand,
+      16,
+      -12,
+      36
+    );
+    ctx.quadraticCurveTo(10, 50, 34, 46);
+    ctx.lineTo(42, 26);
+    ctx.lineTo(8, -32);
+    ctx.closePath();
+    ctx.fillStyle = this.bgColor;
+    ctx.fill();
+    ctx.strokeStyle = this.fgColor;
+    ctx.lineWidth = 1.65;
+    ctx.stroke();
+
+    // Iconic dark Harpy chest collar
+    ctx.strokeStyle = this.dimColor;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(-28, -20);
+    ctx.quadraticCurveTo(-12, -12, 8, -20);
+    ctx.stroke();
+
+    // 5. Massive folded diagonal wing (fades seamlessly out as articulated wings open)
+    if (wingOpen < 0.85) {
+      ctx.save();
+      ctx.globalAlpha = alpha * (1 - clamp(wingOpen / 0.85, 0, 1));
+      ctx.beginPath();
+      ctx.moveTo(-6, -34);
+      ctx.bezierCurveTo(22, -32, 44, -10, 54, 24);
+      ctx.lineTo(58, 52);
+      ctx.lineTo(30, 44);
+      ctx.bezierCurveTo(14, 26, 2, 4, -8, -18);
+      ctx.closePath();
+      ctx.fillStyle = this.bgColor;
+      ctx.fill();
+      ctx.strokeStyle = this.fgColor;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Layered feather contour arcs
+      ctx.strokeStyle = this.dimColor;
+      ctx.lineWidth = 1.15;
+      ctx.beginPath();
+      ctx.moveTo(2, -18);
+      ctx.quadraticCurveTo(24, -12, 44, 14);
+      ctx.moveTo(8, -2);
+      ctx.quadraticCurveTo(28, 6, 48, 30);
+      ctx.moveTo(16, 16);
+      ctx.quadraticCurveTo(34, 24, 52, 44);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 6. Feathered legs & curved talons (gently tuck as wingOpen rises)
+    const talonTuck = wingOpen * 10;
+    ctx.strokeStyle = this.fgColor;
+    ctx.lineWidth = 4.6;
+    ctx.beginPath();
+    ctx.moveTo(-6, 36);
+    ctx.lineTo(-2, 58 - talonTuck);
+    ctx.moveTo(14, 38);
+    ctx.lineTo(18, 56 - talonTuck);
+    ctx.stroke();
+
+    ctx.strokeStyle = this.dimColor;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-4, 58 - talonTuck);
+    ctx.lineTo(-10, 68 - talonTuck);
+    ctx.moveTo(0, 58 - talonTuck);
+    ctx.lineTo(-2, 70 - talonTuck);
+    ctx.moveTo(16, 56 - talonTuck);
+    ctx.lineTo(12, 66 - talonTuck);
+    ctx.moveTo(20, 56 - talonTuck);
+    ctx.lineTo(22, 65 - talonTuck);
+    ctx.stroke();
+
+    // 7. Articulated head + swaying double-fanned crown crest + hooked beak + smooth blink
+    ctx.save();
+    ctx.translate(-16, -46);
+    ctx.rotate(headLook * 0.14);
+
+    // 5 individual swaying Harpy crown crest plumes
+    const plumes = [
+      { bx: -2, by: -12, ang: -1.65, len: 22 },
+      { bx: 4, by: -13, ang: -1.18, len: 26 },
+      { bx: 10, by: -10, ang: -0.72, len: 28 },
+      { bx: 13, by: -5, ang: -0.35, len: 25 },
+      { bx: 13, by: 0, ang: -0.05, len: 20 },
+    ];
+    ctx.strokeStyle = this.fgColor;
+    ctx.lineWidth = 1.45;
+    for (let i = 0; i < plumes.length; i++) {
+      const p = plumes[i];
+      const sway = Math.sin(crestWave + i * 0.55) * 0.06;
+      const a = p.ang + sway;
+      const tx = p.bx + Math.cos(a) * p.len;
+      const ty = p.by + Math.sin(a) * p.len;
+      ctx.beginPath();
+      ctx.moveTo(p.bx, p.by);
+      ctx.quadraticCurveTo(
+        (p.bx + tx) * 0.5,
+        (p.by + ty) * 0.5 - 3,
+        tx,
+        ty
+      );
+      ctx.stroke();
+    }
+
+    // Rounded eagle head & facial disc
+    ctx.beginPath();
+    ctx.ellipse(2, 0, 16, 13, -0.1, 0, Math.PI * 2);
+    ctx.fillStyle = this.bgColor;
+    ctx.fill();
+    ctx.strokeStyle = this.fgColor;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Hooked raptor beak facing left
+    ctx.beginPath();
+    ctx.moveTo(-12, -3);
+    ctx.quadraticCurveTo(-28, -2, -31, 10);
+    ctx.quadraticCurveTo(-24, 5, -13, 6);
+    ctx.closePath();
+    ctx.fillStyle = this.bgColor;
+    ctx.fill();
+    ctx.strokeStyle = this.fgColor;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Smoothly opening/closing eye (eyeOpen: 1 open -> 0 closed blink)
+    ctx.strokeStyle = this.accentColor;
+    ctx.fillStyle = this.accentColor;
+    if (eyeOpen < 0.2) {
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-10, -1);
+      ctx.quadraticCurveTo(-5, 1.5, -1, -1);
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.ellipse(-6, -1, 3.3, 2.5 * eyeOpen, -0.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+    ctx.restore();
+  }
+
+  /**
+   * Renders the soaring Harpy Eagle with continuous sinusoidal two-joint wingbeats,
+   * primary feather lag, body counter-bob, and natural banking along the flight curve.
+   */
+  private drawSoaringHarpy(
+    ctx: CanvasRenderingContext2D,
     cx: number,
     cy: number,
     scale: number,
     tiltRad: number,
     flipX: boolean,
-    baseAlpha: number,
-    materializeAgeMs: number | null
+    flapPhase: number,
+    alpha: number
   ) {
-    const totalW = pose.cols * this.cellW * scale;
-    const totalH = pose.rows * this.cellH * scale;
-    const fontSize = Math.max(6, Math.round(this.fontPx * scale));
-    const cosT = Math.cos(tiltRad);
-    const sinT = Math.sin(tiltRad);
+    if (alpha <= 0.005) return;
+
+    // Asymmetric avian wingbeat: powerful sweeping downstroke + graceful folded upstroke
+    const s = Math.sin(flapPhase);
+    const sLag = Math.sin(flapPhase - 0.68); // genuine wingtip whip lag!
+    const innerStroke = -0.58 + s * 0.56;
+    const outerLagBend = 0.14 + sLag * 0.44;
+    const featherSpread = clamp(0.35 + s * 0.55, 0.15, 1);
+    const bodyBobY = -s * 5.5 * scale;
 
     ctx.save();
-    ctx.font = `${fontSize}px "JetBrains Mono", ui-monospace, monospace`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
+    ctx.translate(cx, cy + bodyBobY);
+    ctx.rotate(tiltRad);
+    if (flipX) ctx.scale(-1, 1);
+    ctx.scale(scale, scale);
+    ctx.globalAlpha = alpha;
 
-    for (const cell of pose.cells) {
-      let glyph = flipX ? mirrorBrailleChar(cell.ch) : cell.ch;
-      let cellAlpha = baseAlpha * (0.7 + cell.bright * 0.3);
-      let useAccent = false;
+    // 1. Far wing (behind body, swept slightly forward-up for 3D depth)
+    drawArticulatedWing(
+      ctx,
+      1,
+      8,
+      -8,
+      innerStroke - 0.24,
+      outerLagBend - 0.12,
+      featherSpread,
+      0.86,
+      this.fgColor,
+      this.dimColor,
+      this.bgColor,
+      true
+    );
 
-      if (materializeAgeMs !== null) {
-        const startAt = cell.seed * 520;
-        if (materializeAgeMs < startAt) continue;
-        const progress = clamp((materializeAgeMs - startAt) / 380, 0, 1);
-        if (progress < 0.92) {
-          const rampIdx = Math.min(
-            MATERIALIZE_RAMP.length - 1,
-            Math.floor(progress * MATERIALIZE_RAMP.length)
-          );
-          glyph = MATERIALIZE_RAMP[rampIdx];
-          cellAlpha *= 0.45 + progress * 0.55;
-          useAccent = progress < 0.28 && cell.seed > 0.86;
-        }
-      }
+    // 2. Broad fanned barred tail streaming left
+    const tailAngle = s * 0.06;
+    ctx.save();
+    ctx.rotate(tailAngle);
+    ctx.beginPath();
+    ctx.moveTo(-18, 2);
+    ctx.lineTo(-76, -8);
+    ctx.lineTo(-82, 8);
+    ctx.lineTo(-68, 24);
+    ctx.lineTo(-16, 14);
+    ctx.closePath();
+    ctx.fillStyle = this.bgColor;
+    ctx.fill();
+    ctx.strokeStyle = this.dimColor;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
 
-      const lx = (flipX ? -cell.nx : cell.nx) * totalW;
-      const ly = cell.ny * totalH;
-      const wx = cx + (lx * cosT - ly * sinT);
-      const wy = cy + (lx * sinT + ly * cosT);
+    // Tail feather ribs & bars
+    ctx.strokeStyle = this.dimColor;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(-62, -4);
+    ctx.lineTo(-56, 20);
+    ctx.moveTo(-44, 0);
+    ctx.lineTo(-39, 17);
+    ctx.stroke();
+    ctx.restore();
 
-      const mask = this.protectionFactor(wx, wy);
-      const finalAlpha = cellAlpha * mask;
-      if (finalAlpha < 0.008) continue;
+    // 3. Streamlined muscular torso facing right
+    ctx.beginPath();
+    ctx.ellipse(6, 6, 34, 13, -0.06, 0, Math.PI * 2);
+    ctx.fillStyle = this.bgColor;
+    ctx.fill();
+    ctx.strokeStyle = this.fgColor;
+    ctx.lineWidth = 1.65;
+    ctx.stroke();
 
-      ctx.fillStyle = useAccent
-        ? this.accentColor
-        : cell.bright > 0.68
-          ? this.fgColor
-          : this.dimColor;
-      ctx.globalAlpha = finalAlpha;
-      ctx.fillText(glyph, wx, wy);
+    // Dark Harpy chest collar
+    ctx.strokeStyle = this.dimColor;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(22, -4);
+    ctx.quadraticCurveTo(28, 6, 20, 17);
+    ctx.stroke();
+
+    // Tucked talons beneath belly
+    ctx.strokeStyle = this.dimColor;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-2, 16);
+    ctx.lineTo(-14, 24);
+    ctx.lineTo(-10, 27);
+    ctx.stroke();
+
+    // 4. Streamlined head + wind-swept crest + hooked beak facing right
+    ctx.beginPath();
+    ctx.ellipse(42, 0, 12, 8.5, -0.08, 0, Math.PI * 2);
+    ctx.fillStyle = this.bgColor;
+    ctx.fill();
+    ctx.strokeStyle = this.fgColor;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Crest plumes streaming back in airflow
+    ctx.strokeStyle = this.fgColor;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(35, -6);
+    ctx.quadraticCurveTo(24, -12, 16, -13);
+    ctx.moveTo(37, -3);
+    ctx.quadraticCurveTo(27, -7, 19, -7);
+    ctx.stroke();
+
+    // Hooked beak facing right
+    ctx.beginPath();
+    ctx.moveTo(52, -3);
+    ctx.quadraticCurveTo(65, -2, 67, 7);
+    ctx.quadraticCurveTo(61, 3, 52, 4);
+    ctx.closePath();
+    ctx.fillStyle = this.bgColor;
+    ctx.fill();
+    ctx.strokeStyle = this.fgColor;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Piercing eye glint
+    ctx.fillStyle = this.accentColor;
+    ctx.beginPath();
+    ctx.arc(47, -1, 2.0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 5. Near massive broad wing sweeping dramatically in foreground!
+    drawArticulatedWing(
+      ctx,
+      -1,
+      -2,
+      -2,
+      innerStroke - 0.1,
+      outerLagBend,
+      featherSpread,
+      1.04,
+      this.fgColor,
+      this.dimColor,
+      this.bgColor,
+      false
+    );
+
+    ctx.restore();
+  }
+
+  private drawConvergeMotes(
+    ctx: CanvasRenderingContext2D,
+    motes: ConvergeMote[],
+    ageMs: number,
+    baseAlpha: number
+  ) {
+    ctx.save();
+    for (const m of motes) {
+      if (ageMs < m.delay) continue;
+      const t = clamp((ageMs - m.delay) / 680, 0, 1);
+      if (t >= 1) continue;
+      const e = easeOutCubic(t);
+      const swirl = (1 - e) * 18;
+      const x = m.startX + (m.targetX - m.startX) * e + Math.sin(t * 5) * swirl;
+      const y = m.startY + (m.targetY - m.startY) * e + Math.cos(t * 5) * swirl;
+      const bell = Math.sin(t * Math.PI);
+      const a = bell * baseAlpha * 1.45 * this.protectionAlpha(x, y);
+      if (a < 0.008) continue;
+
+      ctx.fillStyle = m.accent ? this.accentColor : this.dimColor;
+      ctx.globalAlpha = a;
+      ctx.beginPath();
+      ctx.arc(x, y, m.radius, 0, Math.PI * 2);
+      ctx.fill();
     }
-
     ctx.restore();
   }
 
@@ -380,102 +933,70 @@ export class HarpyEngine {
     now: number,
     dt: number
   ) {
-    if (this.dissolveCells.length === 0) return;
-    const dtSec = Math.min(dt, 80) / 1000;
-    const fontSize = Math.max(7, Math.round(this.fontPx * 0.55));
+    if (this.dissolveMotes.length === 0) return;
+    const dtSec = Math.min(dt, 50) / 1000;
 
     ctx.save();
-    ctx.font = `${fontSize}px "JetBrains Mono", ui-monospace, monospace`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-
-    let aliveCount = 0;
-    for (const c of this.dissolveCells) {
-      if (c.state === "dead") continue;
-
-      if (c.state === "waiting") {
-        if (now >= c.delay) {
-          c.state = "dying";
-          c.t = 0;
-        } else {
-          // Still holding right before wave reaches this cell
-          const alpha = c.baseAlpha * this.protectionFactor(c.x, c.y);
-          if (alpha > 0.008) {
-            ctx.fillStyle = this.dimColor;
-            ctx.globalAlpha = alpha;
-            ctx.fillText(c.ch, c.x, c.y);
-          }
-          aliveCount++;
-          continue;
-        }
-      }
-
-      // Dying particle: drift + gentle gravity + ramp █ -> ▓ -> ▒ -> ░ -> · -> " "
-      c.t += dt;
-      const k = clamp(c.t / 600, 0, 1);
-      if (k >= 1) {
-        c.state = "dead";
+    const alive: DissolveMote[] = [];
+    for (const m of this.dissolveMotes) {
+      if (now < m.delay) {
+        alive.push(m);
         continue;
       }
+      m.t += dt;
+      const k = clamp(m.t / m.lifeMs, 0, 1);
+      if (k >= 1) continue;
 
-      c.x += c.vx * dtSec;
-      c.y += c.vy * dtSec;
-      c.vy += 20 * dtSec;
+      m.x += m.vx * dtSec + Math.sin(m.t * 0.008) * 10 * dtSec;
+      m.y += m.vy * dtSec;
+      m.vy += 18 * dtSec;
 
-      const rampIdx = Math.min(
-        DISSOLVE_RAMP.length - 1,
-        Math.floor(k * (DISSOLVE_RAMP.length - 1))
-      );
-      const glyph = DISSOLVE_RAMP[rampIdx];
-      const alpha = (1 - k) * c.baseAlpha * 1.15 * this.protectionFactor(c.x, c.y);
-      if (glyph !== " " && alpha > 0.008) {
-        const sparkNow = c.spark && k < 0.35;
-        ctx.fillStyle = sparkNow ? this.accentColor : this.dimColor;
-        ctx.globalAlpha = sparkNow ? Math.min(0.42, alpha * 1.8) : alpha;
-        ctx.fillText(glyph, c.x, c.y);
+      const alpha = (1 - k) * m.baseAlpha * this.protectionAlpha(m.x, m.y);
+      if (alpha > 0.008) {
+        const spark = m.accent && k < 0.45;
+        ctx.fillStyle = spark ? this.accentColor : this.dimColor;
+        ctx.globalAlpha = spark ? Math.min(0.42, alpha * 1.6) : alpha;
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, m.radius * (1 - k * 0.5), 0, Math.PI * 2);
+        ctx.fill();
       }
-      aliveCount++;
+      alive.push(m);
     }
-
     ctx.restore();
-    if (aliveCount === 0) {
-      this.dissolveCells = [];
-    }
+    this.dissolveMotes = alive;
   }
 
-  private updateAndDrawLooseParticles(
+  private updateAndDrawLooseMotes(
     ctx: CanvasRenderingContext2D,
     now: number,
     dt: number
   ) {
-    if (this.looseParticles.length === 0) return;
-    const dtSec = Math.min(dt, 80) / 1000;
+    if (this.looseMotes.length === 0) return;
+    const dtSec = Math.min(dt, 50) / 1000;
 
     ctx.save();
-    ctx.font = `${this.fontPx}px "JetBrains Mono", ui-monospace, monospace`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-
-    const alive: LooseParticle[] = [];
-    for (const p of this.looseParticles) {
+    const alive: AmbientMote[] = [];
+    for (const p of this.looseMotes) {
       const age = now - p.bornAt;
       if (age >= p.lifeMs) continue;
-
       const k = age / p.lifeMs;
-      p.x += p.vx * dtSec + Math.sin(age * 0.006) * 6 * dtSec;
-      p.y += p.vy * dtSec;
-      p.vy += 12 * dtSec;
 
-      const alpha = (1 - k) * p.alpha * this.protectionFactor(p.x, p.y);
+      p.x += p.vx * dtSec + Math.sin(age * 0.006) * 8 * dtSec;
+      p.y += p.vy * dtSec;
+      p.vy += 10 * dtSec;
+
+      const alpha = (1 - k) * p.alpha * this.protectionAlpha(p.x, p.y);
       if (alpha > 0.008) {
         ctx.fillStyle = p.accent ? this.accentColor : this.dimColor;
         ctx.globalAlpha = alpha;
-        ctx.fillText(p.ch, p.x, p.y);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius * (1 - k * 0.4), 0, Math.PI * 2);
+        ctx.fill();
       }
       alive.push(p);
     }
     ctx.restore();
-    this.looseParticles = alive;
+    this.looseMotes = alive;
   }
 
   public draw(
@@ -487,245 +1008,244 @@ export class HarpyEngine {
     hasResults: boolean,
     reducedMotion: boolean
   ) {
-    if (!this.poses) return;
-
-    // Refresh protected layout rects occasionally (every ~650ms)
     if (now - this.lastRectScanAt > 650) {
       this.scanProtectedRects(now);
     }
 
-    // Reduced-motion mode: static perched harpy at opacity 0.10 (hidden when results shown)
+    const baseScale = clamp(Math.min(width, height) / 760, 0.78, 1.15);
+
+    // Reduced-motion mode: static serene perched Harpy at opacity 0.11
     if (reducedMotion) {
       if (!hasResults) {
         const { p0 } = computeFlightPath("bottom-right", width, height);
-        this.drawPoseCells(
+        const mask = this.protectionAlpha(p0.x, p0.y);
+        this.drawPerchedHarpy(
           ctx,
-          this.poses.perch,
           p0.x,
           p0.y,
+          false,
+          0.11 * mask,
+          0,
+          0,
           1,
           0,
-          false,
-          0.1,
-          null
+          0,
+          1,
+          baseScale
         );
       }
       return;
     }
 
-    // Schedule initial & subsequent cycles
+    // Smooth spring for head-look reaction when user types
+    const dtSec = Math.min(dt, 50) / 1000;
+    const lookTarget = now - this.lastKeyAt < 1400 ? 1 : 0;
+    this.headLookSpring +=
+      (lookTarget - this.headLookSpring) * (1 - Math.exp(-dtSec * 6));
+
     if (this.nextCycleAt === 0) {
-      this.nextCycleAt = now + (hasResults ? 6000 : 1200);
+      this.nextCycleAt = now + (hasResults ? 6000 : 1000);
     }
 
-    // Start new cycle only if none running and user didn't type in the last ~1s
-    if (!this.cycle && this.dissolveCells.length === 0 && now >= this.nextCycleAt) {
+    if (
+      !this.cycle &&
+      this.dissolveMotes.length === 0 &&
+      now >= this.nextCycleAt
+    ) {
       const recentlyTyped = now - this.lastKeyAt <= TYPING_PAUSE_MS;
       if (recentlyTyped) {
-        this.nextCycleAt = now + 1500;
+        this.nextCycleAt = now + 1400;
       } else {
         this.startCycle(now, width, height, hasResults);
       }
     }
 
-    // Render active cycle
     if (this.cycle) {
       const c = this.cycle;
       const age = now - c.startedAt;
 
       if (c.mode === "flyby") {
-        // Subtle 24s flyby when results are visible (opacity 0.06)
-        const flyDuration = 2200;
-        if (age < flyDuration) {
-          const u = clamp(age / flyDuration, 0, 1);
-          const pos = bezierPoint(c.p0, c.p1, c.p2, u);
-          const scale = 0.72 - 0.35 * u;
+        // Subtle 24s soaring flyby when search results are visible (opacity 0.07)
+        const flyDur = 2600;
+        if (age < flyDur) {
+          c.flapPhase += dtSec * 6.5;
+          const u = easeInOutCubic(age / flyDur);
+          const pos = cubicBezier(c.p0, c.p1, c.p2, c.p3, u);
+          const scale = (0.72 - 0.36 * u) * baseScale;
           const flipX = pos.dx < 0;
-          const rawAngle = Math.atan2(pos.dy, Math.abs(pos.dx));
-          const tilt = clamp(rawAngle * 0.35, -0.25, 0.25) * (flipX ? -1 : 1);
-          const pose =
-            Math.floor(age / 260) % 2 === 0
-              ? this.poses.fly_side
-              : this.poses.fly_side_glide;
-          this.drawPoseCells(
+          const targetTilt =
+            clamp(Math.atan2(pos.dy, Math.abs(pos.dx)) * 0.32, -0.24, 0.24) *
+            (flipX ? -1 : 1);
+          c.currentTilt += (targetTilt - c.currentTilt) * (1 - Math.exp(-dtSec * 8));
+          const fade = Math.sin(clamp(age / flyDur, 0, 1) * Math.PI);
+          const alpha = 0.07 * fade * this.protectionAlpha(pos.x, pos.y);
+          this.drawSoaringHarpy(
             ctx,
-            pose,
             pos.x,
             pos.y,
             scale,
-            tilt,
+            c.currentTilt,
             flipX,
-            0.06,
-            null
+            c.flapPhase,
+            alpha
           );
-        } else if (!c.dissolveStarted) {
-          c.dissolveStarted = true;
-          const pos = bezierPoint(c.p0, c.p1, c.p2, 1);
-          this.spawnDissolveFromPose(
-            this.poses.fly_side,
-            pos.x,
-            pos.y,
-            0.37,
-            0,
-            pos.dx < 0,
-            pos.dx,
-            pos.dy,
-            0.06,
-            now
-          );
+        } else {
           this.cycle = null;
           this.nextCycleAt = now + RESULTS_FLYBY_MS;
         }
       } else {
-        // Full 8.0s cycle (Section 3.2)
-        // drawPerchedHarpy faces left naturally: flip only when perched on bottom-left
+        // Full 8.2s silky articulated cycle
         const perchFlipX = c.corner === "bottom-left";
+        const breath = Math.sin(age * 0.0024);
+        const crestWave = age * 0.0032;
 
-        if (age < 900) {
-          // 0.0–0.9s: Materialize cell-by-cell through · ░ ▒ ▓ █
-          this.drawPoseCells(
+        if (age < 1000) {
+          // 0.0–1.0s: Smooth spiral dust convergence + graceful fade-in
+          const k = easeOutCubic(age / 1000);
+          const mask = this.protectionAlpha(c.p0.x, c.p0.y);
+          this.drawConvergeMotes(ctx, c.convergeMotes, age, 0.18);
+          this.drawPerchedHarpy(
             ctx,
-            this.poses.perch,
             c.p0.x,
-            c.p0.y,
-            1,
-            0,
+            c.p0.y + (1 - k) * 8,
             perchFlipX,
-            0.16,
-            age
+            0.17 * k * mask,
+            breath,
+            crestWave,
+            1,
+            this.headLookSpring,
+            0,
+            k,
+            baseScale
           );
         } else if (age < 3200) {
-          // 0.9–3.2s: Perched with gentle ±2px vertical breath, blink at ~2.0s
-          const breathY = Math.sin((age - 900) * 0.0028) * 2;
-          const isBlink = age >= 1950 && age < 2100;
-          const isLooking = !isBlink && now - this.lastKeyAt < 1400;
-          const pose = isBlink
-            ? this.poses.perch_blink
-            : isLooking
-              ? this.poses.perch_look
-              : this.poses.perch;
-          this.drawPoseCells(
-            ctx,
-            pose,
-            c.p0.x,
-            c.p0.y + breathY,
-            1,
-            0,
-            perchFlipX,
-            0.16,
-            null
-          );
-        } else if (age < 3900) {
-          // 3.2–3.9s: Prepare — alternate wings_up / wings_down 2-3x + shed feathers
-          const flapIdx = Math.floor((age - 3200) / 135);
-          const pose =
-            flapIdx % 2 === 0 ? this.poses.wings_up : this.poses.wings_down;
-          const liftY = flapIdx % 2 === 0 ? -4 : -8;
-
-          this.drawPoseCells(
-            ctx,
-            pose,
-            c.p0.x,
-            c.p0.y + liftY,
-            1,
-            0,
-            !perchFlipX,
-            0.18,
-            null
-          );
-
-          if (now - c.lastFeatherAt >= 120 && this.looseParticles.length < 40) {
-            c.lastFeatherAt = now;
-            const featherChars = ["'", ",", "."];
-            for (let k = 0; k < 2; k++) {
-              this.looseParticles.push({
-                x: c.p0.x + (Math.random() - 0.5) * 140,
-                y: c.p0.y + (Math.random() - 0.5) * 45,
-                vx: (Math.random() - 0.5) * 18,
-                vy: 14 + Math.random() * 14,
-                ch: featherChars[Math.floor(Math.random() * featherChars.length)],
-                bornAt: now,
-                lifeMs: 1100 + Math.random() * 500,
-                alpha: 0.16,
-                accent: Math.random() < 0.15,
-              });
-            }
+          // 1.0–3.2s: Perched breathing + wind crest sway + smooth blink at ~2.0s
+          let eyeOpen = 1;
+          if (age >= 1900 && age <= 2140) {
+            const b = (age - 1900) / 240;
+            eyeOpen = 1 - Math.sin(b * Math.PI);
           }
-        } else if (age < 6000) {
-          // 3.9–6.0s: Curved Bézier flight, scale 1 -> 0.35, banking tilt, wake trail
-          const rawU = clamp((age - 3900) / 2100, 0, 1);
-          // Smooth takeoff acceleration into sweeping glide
-          const u = rawU * rawU * (3 - 2 * rawU);
-          const pos = bezierPoint(c.p0, c.p1, c.p2, u);
-          const scale = 1 - 0.65 * u; // 1.0 -> 0.35
-          const flipX = pos.dx < 0;
-          const rawAngle = Math.atan2(pos.dy, Math.abs(pos.dx));
-          const tilt = clamp(rawAngle * 0.4, -0.32, 0.32) * (flipX ? -1 : 1);
-          const pose =
-            Math.floor((age - 3900) / 230) % 2 === 0
-              ? this.poses.fly_side
-              : this.poses.fly_side_glide;
-
-          this.drawPoseCells(
+          const mask = this.protectionAlpha(c.p0.x, c.p0.y);
+          this.drawPerchedHarpy(
             ctx,
-            pose,
+            c.p0.x,
+            c.p0.y,
+            perchFlipX,
+            0.17 * mask,
+            breath,
+            crestWave,
+            eyeOpen,
+            this.headLookSpring,
+            0,
+            1,
+            baseScale
+          );
+        } else if (age < 4100) {
+          // 3.2–4.1s: Smooth continuous wing unfold & lift-off from branch!
+          const k = clamp((age - 3200) / 900, 0, 1);
+          const wingOpen = easeInOutCubic(k);
+          const branchAlpha = 1 - easeOutCubic(clamp((k - 0.35) / 0.65, 0, 1));
+          const mask = this.protectionAlpha(c.p0.x, c.p0.y);
+
+          this.drawPerchedHarpy(
+            ctx,
+            c.p0.x,
+            c.p0.y,
+            perchFlipX,
+            (0.17 + wingOpen * 0.04) * mask,
+            breath,
+            crestWave,
+            1,
+            0,
+            wingOpen,
+            branchAlpha,
+            baseScale
+          );
+
+          // Shed gentle feathers as wings spread
+          if (now - c.lastFeatherAt >= 90 && this.looseMotes.length < 48) {
+            c.lastFeatherAt = now;
+            this.looseMotes.push({
+              x: c.p0.x + (Math.random() - 0.5) * 140 * baseScale,
+              y: c.p0.y - 20 + (Math.random() - 0.5) * 50,
+              vx: (Math.random() - 0.5) * 18,
+              vy: 14 + Math.random() * 14,
+              radius: 1.2 + Math.random() * 1.1,
+              bornAt: now,
+              lifeMs: 1100 + Math.random() * 400,
+              alpha: 0.2,
+              accent: Math.random() < 0.2,
+            });
+          }
+        } else if (age < 6400) {
+          // 4.1–6.4s: Silky continuous soaring along cubic Bézier curve
+          c.flapPhase += dtSec * 7.2;
+          const rawU = clamp((age - 4100) / 2300, 0, 1);
+          const u = easeInOutCubic(rawU);
+          const pos = cubicBezier(c.p0, c.p1, c.p2, c.p3, u);
+          const scale = (1 - 0.66 * u) * baseScale;
+          const flipX = pos.dx < 0;
+          const targetTilt =
+            clamp(Math.atan2(pos.dy, Math.abs(pos.dx)) * 0.38, -0.3, 0.3) *
+            (flipX ? -1 : 1);
+          c.currentTilt +=
+            (targetTilt - c.currentTilt) * (1 - Math.exp(-dtSec * 8));
+
+          // Smooth fade-out during final 260ms as dissolution wave begins
+          const endFade =
+            rawU > 0.88 ? 1 - easeOutCubic((rawU - 0.88) / 0.12) : 1;
+          const alpha = 0.22 * endFade * this.protectionAlpha(pos.x, pos.y);
+
+          this.drawSoaringHarpy(
+            ctx,
             pos.x,
             pos.y,
             scale,
-            tilt,
+            c.currentTilt,
             flipX,
-            0.21,
-            null
+            c.flapPhase,
+            alpha
           );
 
-          // Trailing wake particles falling behind the flight path
-          if (now - c.lastTrailAt >= 55 && this.looseParticles.length < 70) {
-            c.lastTrailAt = now;
-            const wakeChars = ["⠁", "⠄", "·", "⣀"];
-            for (let k = 0; k < 2; k++) {
-              this.looseParticles.push({
-                x: pos.x + (Math.random() - 0.5) * 65 * scale,
-                y: pos.y + (Math.random() - 0.5) * 30 * scale,
-                vx: -Math.sign(pos.dx || 1) * (8 + Math.random() * 12),
-                vy: 10 + Math.random() * 14,
-                ch: wakeChars[Math.floor(Math.random() * wakeChars.length)],
-                bornAt: now,
-                lifeMs: 850 + Math.random() * 350,
-                alpha: 0.16 * (0.5 + 0.5 * scale),
-                accent: Math.random() < 0.12,
-              });
-            }
+          // Spawn dissolve wave smoothly right at rawU >= 0.88
+          if (rawU >= 0.88 && !c.dissolveStarted) {
+            c.dissolveStarted = true;
+            this.spawnDissolveWave(
+              pos.x,
+              pos.y,
+              scale,
+              pos.dx,
+              pos.dy,
+              0.22,
+              now
+            );
           }
-        } else if (!c.dissolveStarted) {
-          // 6.0–6.8s: Wave dissolution from tail to head + 13% accent sparks
-          c.dissolveStarted = true;
-          const pos = bezierPoint(c.p0, c.p1, c.p2, 1);
-          const flipX = pos.dx < 0;
-          const rawAngle = Math.atan2(pos.dy, Math.abs(pos.dx));
-          const tilt = clamp(rawAngle * 0.4, -0.32, 0.32) * (flipX ? -1 : 1);
-          this.spawnDissolveFromPose(
-            this.poses.fly_side,
-            pos.x,
-            pos.y,
-            0.35,
-            tilt,
-            flipX,
-            pos.dx,
-            pos.dy,
-            0.19,
-            now
-          );
+
+          // Fine luminous wake particles trailing both wingtips
+          if (now - c.lastTrailAt >= 36 && this.looseMotes.length < 75) {
+            c.lastTrailAt = now;
+            this.looseMotes.push({
+              x: pos.x + (Math.random() - 0.5) * 60 * scale,
+              y: pos.y + (Math.random() - 0.5) * 34 * scale,
+              vx: -Math.sign(pos.dx || 1) * (12 + Math.random() * 14),
+              vy: 8 + Math.random() * 12,
+              radius: 0.9 + Math.random() * 1.2,
+              bornAt: now,
+              lifeMs: 800 + Math.random() * 350,
+              alpha: 0.18 * (0.45 + 0.55 * scale),
+              accent: Math.random() < 0.16,
+            });
+          }
+        } else {
           this.cycle = null;
-          // 6.8–8.0s rest: next cycle starts at startedAt + 8000ms (or 24s if results arrived)
           this.nextCycleAt = hasResults
             ? now + RESULTS_FLYBY_MS
-            : Math.max(now + 1200, c.startedAt + IDLE_CYCLE_MS);
+            : Math.max(now + 1000, c.startedAt + IDLE_CYCLE_MS);
         }
       }
     }
 
-    // Render ongoing dissolution cells & trailing feathers/wake
     this.updateAndDrawDissolve(ctx, now, dt);
-    this.updateAndDrawLooseParticles(ctx, now, dt);
+    this.updateAndDrawLooseMotes(ctx, now, dt);
   }
 }

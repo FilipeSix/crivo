@@ -4,11 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AmbientCanvas } from "../components/AmbientCanvas";
 import { SearchBar } from "../components/SearchBar";
 import { TelemetryConsole } from "../components/TelemetryConsole";
-import {
-  buildAllHarpyPoses,
-  ESTANTE_SLEEPING_HARPY,
-  SIDEBAR_HARPY_HEAD,
-} from "../lib/harpyArt";
+import { HarpyEngine } from "../lib/harpyEngine";
 import type { TelemetryEvent } from "../types/crivo";
 
 describe("SearchBar & TelemetryConsole", () => {
@@ -161,27 +157,16 @@ describe("SearchBar & TelemetryConsole", () => {
     expect(screen.getByText(/3 vídeos validados/i)).toBeInTheDocument();
   });
 
-  it("renders non-interactive ambient/harpy canvas behind UI and builds all Harpy poses within GPU cell cap", () => {
+  it("renders non-interactive ambient/harpy canvas behind UI and initializes fluid HarpyEngine", () => {
     render(<AmbientCanvas hasResults={false} />);
     const canvas = screen.getByTestId("ambient-canvas");
     expect(canvas).toHaveAttribute("aria-hidden", "true");
     expect(canvas.className).toContain("pointer-events-none");
     expect(canvas.className).toContain("z-0");
 
-    const poses = buildAllHarpyPoses();
-    for (const key of [
-      "perch",
-      "perch_blink",
-      "wings_up",
-      "wings_down",
-      "fly_side",
-    ] as const) {
-      expect(poses[key].cells.length).toBeGreaterThan(200);
-      expect(poses[key].cells.length).toBeLessThanOrEqual(1500);
-    }
-
-    expect(SIDEBAR_HARPY_HEAD.split("\n").length).toBeGreaterThanOrEqual(4);
-    expect(ESTANTE_SLEEPING_HARPY).toContain("z");
+    const engine = new HarpyEngine();
+    expect(typeof engine.draw).toBe("function");
+    expect(typeof engine.notifyKeyDown).toBe("function");
   });
 
   it("renders labeled filters and triggers numbered suggestion on key 1/2/3 when hero input is empty", async () => {

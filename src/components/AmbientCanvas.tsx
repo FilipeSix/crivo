@@ -36,7 +36,6 @@ export interface AmbientCanvasProps {
 const GRID_STEP = 14;
 const PARTICLE_COUNT = 48;
 const PARTICLE_CHARS = [".", ":", "·"];
-const FPS_INTERVAL = 1000 / 30;
 const SPARK_INTERVAL_MS = 400;
 const SPARK_DURATION_MS = 600;
 
@@ -298,11 +297,9 @@ export function AmbientCanvas({
       if (lastRenderAt === 0) {
         lastRenderAt = now;
       }
-      const dt = now - lastRenderAt;
-      if (dt >= FPS_INTERVAL) {
-        lastRenderAt = now - (dt % FPS_INTERVAL);
-        drawFrame(now, dt);
-      }
+      const dt = Math.min(now - lastRenderAt, 50);
+      lastRenderAt = now;
+      drawFrame(now, dt);
       rafId = window.requestAnimationFrame(tick);
     }
 

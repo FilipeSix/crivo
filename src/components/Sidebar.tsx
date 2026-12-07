@@ -1,4 +1,4 @@
-import { SIDEBAR_HARPY_HEAD } from "../lib/harpyArt";
+import { HarpySidebarIcon } from "./HarpyIcons";
 
 export type ActiveView = "radar" | "estante";
 
@@ -38,13 +38,7 @@ export function Sidebar({
                 <span>{scanning ? "buscando" : "pronto"}</span>
               </div>
             </div>
-            <pre
-              aria-hidden="true"
-              data-testid="sidebar-harpy-head"
-              className="m-0 text-[9px] leading-[1.08] text-[var(--dim)] select-none shrink-0 whitespace-pre"
-            >
-              {SIDEBAR_HARPY_HEAD}
-            </pre>
+            <HarpySidebarIcon scanning={scanning} />
           </div>
         </div>
 

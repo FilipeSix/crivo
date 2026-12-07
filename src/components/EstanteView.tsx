@@ -11,9 +11,9 @@ import type {
   ShelfItem,
   ShelfStatus,
 } from "../types/crivo";
-import { ESTANTE_SLEEPING_HARPY } from "../lib/harpyArt";
 import { AsciiBar } from "./AsciiBar";
 import { BoxFrame } from "./BoxFrame";
+import { HarpySleepingIllustration } from "./HarpyIcons";
 
 interface EstanteViewProps {
   items: ShelfItem[];
@@ -264,13 +264,7 @@ export function EstanteView({
       {filtered.length === 0 ? (
         <BoxFrame title="itens" raised>
           <div className="py-10 flex flex-col items-center justify-center text-center space-y-4">
-            <pre
-              aria-hidden="true"
-              data-testid="estante-empty-harpy"
-              className="m-0 text-[11px] leading-[1.08] text-[var(--dim)] opacity-85 select-none whitespace-pre"
-            >
-              {ESTANTE_SLEEPING_HARPY}
-            </pre>
+            <HarpySleepingIllustration />
             <div className="space-y-1 text-[13px]">
               <div className="text-[var(--fg)] text-[14px]">
                 sua estante está vazia por enquanto.

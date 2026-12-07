@@ -153,8 +153,8 @@ describe("EstanteView & App", () => {
     );
 
     const harpy = screen.getByTestId("estante-empty-harpy");
+    expect(harpy.tagName.toLowerCase()).toBe("svg");
     expect(harpy).toHaveAttribute("aria-hidden", "true");
-    expect(harpy.textContent).toContain("z");
     expect(
       screen.getByText(/sua estante está vazia por enquanto\./i)
     ).toBeInTheDocument();
@@ -162,7 +162,7 @@ describe("EstanteView & App", () => {
     unmount();
     render(<App />);
     const sidebarHead = screen.getByTestId("sidebar-harpy-head");
+    expect(sidebarHead.tagName.toLowerCase()).toBe("svg");
     expect(sidebarHead).toHaveAttribute("aria-hidden", "true");
-    expect((sidebarHead.textContent ?? "").trim().length).toBeGreaterThan(10);
   });
 });
