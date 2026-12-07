@@ -11,6 +11,7 @@ import type {
   ShelfItem,
   ShelfStatus,
 } from "../types/crivo";
+import { ESTANTE_SLEEPING_HARPY } from "../lib/harpyArt";
 import { AsciiBar } from "./AsciiBar";
 import { BoxFrame } from "./BoxFrame";
 
@@ -46,14 +47,6 @@ function statusShort(status: ShelfStatus): { label: string; cls: string } {
       return { label: "p/ estudar", cls: "text-[var(--dim)]" };
   }
 }
-
-const EMPTY_SHELF_ART = [
-  " ┌─────────┐               ",
-  " │  ·   ·  │    /\\_/\\   z ",
-  " ├─────────┤   ( -.- )   Z",
-  " │         │    > ^ <     ",
-  " └─────────┘              ",
-].join("\n");
 
 export function EstanteView({
   items,
@@ -270,16 +263,16 @@ export function EstanteView({
 
       {filtered.length === 0 ? (
         <BoxFrame title="itens" raised>
-          <div className="py-8 flex flex-col items-center justify-center text-center space-y-3">
+          <div className="py-10 flex flex-col items-center justify-center text-center space-y-4">
             <pre
               aria-hidden="true"
-              data-testid="estante-empty-cat"
-              className="m-0 text-[12px] leading-[1.2] text-[var(--dim)] select-none whitespace-pre"
+              data-testid="estante-empty-harpy"
+              className="m-0 text-[13px] leading-[1.2] text-[var(--dim)] opacity-80 select-none whitespace-pre"
             >
-              {EMPTY_SHELF_ART}
+              {ESTANTE_SLEEPING_HARPY}
             </pre>
-            <div className="space-y-1 text-[12px]">
-              <div className="text-[var(--fg)]">
+            <div className="space-y-1 text-[13px]">
+              <div className="text-[var(--fg)] text-[14px]">
                 sua estante está vazia por enquanto.
               </div>
               <p className="text-[var(--dim)]">

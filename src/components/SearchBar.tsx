@@ -11,7 +11,6 @@ import type {
   SearchRequest,
 } from "../types/crivo";
 import { BoxFrame } from "./BoxFrame";
-import { MascotCat } from "./MascotCat";
 
 interface SearchBarProps {
   loading: boolean;
@@ -144,7 +143,6 @@ export function SearchBar({
 
   return (
     <form onSubmit={handleSubmit} className="relative">
-      <MascotCat />
       <BoxFrame
         title="~/radar"
         active={loading || inputFocused}

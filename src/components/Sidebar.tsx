@@ -1,3 +1,5 @@
+import { SIDEBAR_HARPY_HEAD } from "../lib/harpyArt";
+
 export type ActiveView = "radar" | "estante";
 
 interface SidebarProps {
@@ -6,12 +8,6 @@ interface SidebarProps {
   shelfCount: number;
   scanning: boolean;
 }
-
-const SIDEBAR_CAT = [
-  " /\\_/\\",
-  "( o.o )",
-  " > ^ <",
-].join("\n");
 
 export function Sidebar({
   activeView,
@@ -44,9 +40,10 @@ export function Sidebar({
             </div>
             <pre
               aria-hidden="true"
-              className="m-0 text-[10px] leading-[1.1] text-[var(--dim)] select-none shrink-0"
+              data-testid="sidebar-harpy-head"
+              className="m-0 text-[11px] leading-[1.15] text-[var(--dim)] select-none shrink-0 whitespace-pre"
             >
-              {SIDEBAR_CAT}
+              {SIDEBAR_HARPY_HEAD}
             </pre>
           </div>
         </div>

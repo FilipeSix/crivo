@@ -1,8 +1,14 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { AmbientCanvas } from "../components/AmbientCanvas";
 import { SearchBar } from "../components/SearchBar";
 import { TelemetryConsole } from "../components/TelemetryConsole";
+import {
+  buildAllHarpyPoses,
+  ESTANTE_SLEEPING_HARPY,
+  SIDEBAR_HARPY_HEAD,
+} from "../lib/harpyArt";
 import type { TelemetryEvent } from "../types/crivo";
 
 describe("SearchBar & TelemetryConsole", () => {
@@ -155,44 +161,27 @@ describe("SearchBar & TelemetryConsole", () => {
     expect(screen.getByText(/3 vídeos validados/i)).toBeInTheDocument();
   });
 
-  it("renders ASCII cat mascot behind search box, peeks every 8s, and pauses while typing", () => {
-    vi.useFakeTimers();
-    try {
-      render(
-        <SearchBar
-          loading={false}
-          onSearch={vi.fn()}
-          onInspectUrl={vi.fn()}
-        />
-      );
+  it("renders non-interactive ambient/harpy canvas behind UI and builds all Harpy poses within GPU cell cap", () => {
+    render(<AmbientCanvas hasResults={false} />);
+    const canvas = screen.getByTestId("ambient-canvas");
+    expect(canvas).toHaveAttribute("aria-hidden", "true");
+    expect(canvas.className).toContain("pointer-events-none");
+    expect(canvas.className).toContain("z-0");
 
-      const cat = screen.getByTestId("mascot-cat");
-      expect(cat).toHaveAttribute("aria-hidden", "true");
-      expect(cat.className).toContain("pointer-events-none");
-      expect(cat.className).not.toContain("mascot-on");
-
-      // Typing right before the 8s tick should skip this cycle
-      act(() => {
-        vi.advanceTimersByTime(7500);
-        fireEvent.keyDown(window, { key: "a" });
-        vi.advanceTimersByTime(500);
-      });
-      expect(cat.className).not.toContain("mascot-on");
-
-      // Next 8s tick with no recent typing triggers the peek
-      act(() => {
-        vi.advanceTimersByTime(8000);
-      });
-      expect(cat.className).toContain("mascot-on");
-
-      // Hides automatically after scene finishes (~2.5s)
-      act(() => {
-        vi.advanceTimersByTime(3500);
-      });
-      expect(cat.className).not.toContain("mascot-on");
-    } finally {
-      vi.useRealTimers();
+    const poses = buildAllHarpyPoses(68, 32);
+    for (const key of [
+      "perch",
+      "perch_blink",
+      "wings_up",
+      "wings_down",
+      "fly_side",
+    ] as const) {
+      expect(poses[key].cells.length).toBeGreaterThan(0);
+      expect(poses[key].cells.length).toBeLessThanOrEqual(1500);
     }
+
+    expect(SIDEBAR_HARPY_HEAD.split("\n")).toHaveLength(4);
+    expect(ESTANTE_SLEEPING_HARPY).toContain("-");
   });
 
   it("renders labeled filters and triggers numbered suggestion on key 1/2/3 when hero input is empty", async () => {

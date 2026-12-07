@@ -314,19 +314,6 @@
   will-change: transform;
 }
 
-/* Mascote gato ASCII atrás da caixa de busca */
-.mascot-cat {
-  opacity: 0;
-  transform: translateY(14px);
-  transition: opacity 500ms ease, transform 600ms var(--ease);
-  will-change: transform, opacity;
-}
-
-.mascot-cat.mascot-on {
-  opacity: 0.75;
-  transform: translateY(0);
-}
-
 /* Scrollbar discreta estilo terminal */
 ::-webkit-scrollbar {
   width: 6px;
@@ -359,9 +346,6 @@
   }
   .animate-type-cover,
   .animate-list-scan {
-    display: none !important;
-  }
-  .mascot-cat {
     display: none !important;
   }
   * {

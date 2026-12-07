@@ -141,8 +141,8 @@ describe("EstanteView & App", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders sleeping ASCII cat art when Estante is empty", () => {
-    render(
+  it("renders perched sleeping Harpy ASCII art when Estante is empty and Harpy head in Sidebar", () => {
+    const { unmount } = render(
       <EstanteView
         items={[]}
         collections={[]}
@@ -152,11 +152,17 @@ describe("EstanteView & App", () => {
       />
     );
 
-    const cat = screen.getByTestId("estante-empty-cat");
-    expect(cat).toHaveAttribute("aria-hidden", "true");
-    expect(cat.textContent).toContain("/\\_/\\");
+    const harpy = screen.getByTestId("estante-empty-harpy");
+    expect(harpy).toHaveAttribute("aria-hidden", "true");
+    expect(harpy.textContent).toContain("-");
     expect(
       screen.getByText(/sua estante está vazia por enquanto\./i)
     ).toBeInTheDocument();
+
+    unmount();
+    render(<App />);
+    const sidebarHead = screen.getByTestId("sidebar-harpy-head");
+    expect(sidebarHead).toHaveAttribute("aria-hidden", "true");
+    expect(sidebarHead.textContent).toContain("❯");
   });
 });
