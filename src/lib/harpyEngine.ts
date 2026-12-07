@@ -567,23 +567,27 @@ export class HarpyEngine {
       }
     }
 
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(leftPts[0].x, leftPts[0].y);
-    for (let i = 1; i < leftPts.length; i++) {
-      ctx.lineTo(leftPts[i].x, leftPts[i].y);
-    }
-    for (let i = rightPts.length - 1; i >= 0; i--) {
-      ctx.lineTo(rightPts[i].x, rightPts[i].y);
-    }
-    ctx.closePath();
+    const traceRiftPath = () => {
+      ctx.beginPath();
+      ctx.moveTo(leftPts[0].x, leftPts[0].y);
+      for (let i = 1; i < leftPts.length; i++) {
+        ctx.lineTo(leftPts[i].x, leftPts[i].y);
+      }
+      for (let i = rightPts.length - 1; i >= 0; i--) {
+        ctx.lineTo(rightPts[i].x, rightPts[i].y);
+      }
+      ctx.closePath();
+    };
 
-    // 1. Deeper obsidian space-time void physically tearing open the page dot-mesh
-    ctx.fillStyle = "#090705";
+    ctx.save();
+    traceRiftPath();
+
+    // 1. Deeper obsidian space-time void physically tearing open the page background
+    ctx.fillStyle = "#080604";
     ctx.globalAlpha = 0.96 * openAmt * Math.max(0.45, mask);
     ctx.fill();
 
-    // 2. Clipped dimensional interior: slanted parallax depth grid + drifting raw stream nodes
+    // 2. Clipped dimensional interior: pure dark void + subtle drifting depth glints (no wireframe grid!)
     ctx.save();
     ctx.clip();
 
@@ -592,30 +596,13 @@ export class HarpyEngine {
     const minY = Math.min(rift.p0.y, rift.p1.y, rift.p2.y) - rift.maxWidth;
     const maxY = Math.max(rift.p0.y, rift.p1.y, rift.p2.y) + rift.maxWidth;
 
-    // Subtle moving warped perspective lines inside the rift
-    const drift = (now * 0.025) % 24;
-    ctx.strokeStyle = this.accentDimColor;
-    ctx.lineWidth = 0.85;
-    ctx.globalAlpha = 0.26 * openAmt * Math.max(0.4, mask);
-    ctx.beginPath();
-    for (let x = minX - 60 + drift; x <= maxX + 60; x += 24) {
-      ctx.moveTo(x, minY);
-      ctx.lineTo(x - 45, maxY);
-    }
-    for (let y = minY - 40 + drift * 0.7; y <= maxY + 40; y += 22) {
-      ctx.moveTo(minX, y);
-      ctx.lineTo(maxX, y + 18);
-    }
-    ctx.stroke();
-
-    // Drifting dimensional star/data glints inside the void
     ctx.font = '11px "JetBrains Mono", ui-monospace, monospace';
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    const stepX = 28;
-    const stepY = 20;
-    const tickShift = Math.floor(now / 160);
-    const innerGlyphs = ["·", ":", "░", "╌", "⠁", "⠄", "+"];
+    const stepX = 26;
+    const stepY = 19;
+    const tickShift = Math.floor(now / 150);
+    const innerGlyphs = ["·", ":", "░", "⠁", "⠄", "+", "╌"];
 
     for (let gx = Math.floor(minX / stepX) * stepX; gx <= maxX; gx += stepX) {
       for (let gy = Math.floor(minY / stepY) * stepY; gy <= maxY; gy += stepY) {
@@ -626,21 +613,22 @@ export class HarpyEngine {
         const gCh = innerGlyphs[h % innerGlyphs.length];
         const hot = h % 9 === 0;
         ctx.fillStyle = hot ? this.accentColor : this.accentDimColor;
-        ctx.globalAlpha = (hot ? 0.65 : 0.34) * openAmt * Math.max(0.35, mask);
-        ctx.fillText(gCh, gx + ((now * 0.015) % stepX) - stepX * 0.5, gy);
+        ctx.globalAlpha = (hot ? 0.65 : 0.32) * openAmt * Math.max(0.35, mask);
+        ctx.fillText(gCh, gx + ((now * 0.018) % stepX) - stepX * 0.5, gy);
       }
     }
     ctx.restore();
 
-    // 3. Outer subtle amber fracture aura + razor glowing tear rim
+    // 3. Re-trace ONLY the rift polygon before stroking the glowing torn edges!
+    traceRiftPath();
     ctx.strokeStyle = this.accentDimColor;
-    ctx.lineWidth = 3.2;
+    ctx.lineWidth = 3.0;
     ctx.globalAlpha = 0.22 * openAmt * Math.max(0.4, mask);
     ctx.stroke();
 
     ctx.strokeStyle = this.accentColor;
     ctx.lineWidth = 1.35;
-    ctx.globalAlpha = (0.48 + Math.sin(now * 0.008) * 0.12) * openAmt * Math.max(0.4, mask);
+    ctx.globalAlpha = (0.52 + Math.sin(now * 0.008) * 0.12) * openAmt * Math.max(0.4, mask);
     ctx.stroke();
 
     // 4. Tiny hairline space-time cracks branching from the two rift tips
