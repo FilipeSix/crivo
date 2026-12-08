@@ -1,13 +1,18 @@
 import {
   BookmarkPlus,
+  Copy,
   ExternalLink,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type {
+  AiAnalysisMode,
+  AiAnalysisResult,
   AiPromptBundle,
+  AiProvider,
   MaterialCard,
   ShelfItem,
   ShelfStatus,
@@ -36,15 +41,29 @@ interface DetailDrawerProps {
   onDeleteShelfItem: (id: string) => Promise<void> | void;
   onCopyAiPrompt: (
     goal: string,
-    cards: MaterialCard[]
+    cards: MaterialCard[],
+    mode?: AiAnalysisMode
   ) => Promise<AiPromptBundle>;
   onSaveVerdict: (cards: MaterialCard[], verdict: string) => Promise<void>;
+  aiProvider?: AiProvider;
+  onAnalyzeWithAi?: (
+    goal: string,
+    cards: MaterialCard[],
+    mode: AiAnalysisMode
+  ) => Promise<AiAnalysisResult>;
+  onOpenSettings?: () => void;
 }
 
 const STATUS_OPTIONS: { id: ShelfStatus; label: string }[] = [
   { id: "toStudy", label: "Para estudar" },
   { id: "studying", label: "Estudando" },
   { id: "done", label: "Concluído" },
+];
+
+const AI_MODE_OPTIONS: { id: AiAnalysisMode; label: string }[] = [
+  { id: "verdict", label: "Veredito" },
+  { id: "summary", label: "Resumo" },
+  { id: "studyPlan", label: "Roteiro" },
 ];
 
 export function DetailDrawer({
@@ -60,6 +79,9 @@ export function DetailDrawer({
   onDeleteShelfItem,
   onCopyAiPrompt,
   onSaveVerdict,
+  aiProvider = "none",
+  onAnalyzeWithAi,
+  onOpenSettings,
 }: DetailDrawerProps) {
   const isCompareMode = (compareCards?.length ?? 0) >= 2;
   const targetCards = isCompareMode ? compareCards! : card ? [card] : [];
@@ -69,6 +91,9 @@ export function DetailDrawer({
   );
   const [notes, setNotes] = useState(shelfItem?.notes || "");
   const [verdictText, setVerdictText] = useState(shelfItem?.aiVerdict || "");
+  const [aiMode, setAiMode] = useState<AiAnalysisMode>("verdict");
+  const [analyzing, setAnalyzing] = useState(false);
+  const [directAiInfo, setDirectAiInfo] = useState<string | null>(null);
   const [promptFeedback, setPromptFeedback] = useState<string | null>(null);
   const [verdictSavedMsg, setVerdictSavedMsg] = useState<string | null>(null);
   const [notesSavedMsg, setNotesSavedMsg] = useState<string | null>(null);
@@ -79,6 +104,8 @@ export function DetailDrawer({
     setVerdictSavedMsg(null);
     setNotesSavedMsg(null);
     setAiError(null);
+    setDirectAiInfo(null);
+    setAiMode("verdict");
     setCollectionInput(shelfItem?.collection || "Gerais");
     setNotes(shelfItem?.notes || "");
     setVerdictText(shelfItem?.aiVerdict || "");
@@ -100,7 +127,10 @@ export function DetailDrawer({
   async function handleCopyPrompt() {
     setAiError(null);
     try {
-      const bundle = await onCopyAiPrompt(goal, targetCards);
+      const bundle =
+        aiMode === "verdict"
+          ? await onCopyAiPrompt(goal, targetCards)
+          : await onCopyAiPrompt(goal, targetCards, aiMode);
       setPromptFeedback(
         `Prompt copiado (${bundle.charCount} chars · ${bundle.itemCount} ${
           bundle.itemCount === 1 ? "material" : "materiais"
@@ -108,6 +138,32 @@ export function DetailDrawer({
       );
     } catch (err) {
       setAiError(`Falha ao gerar ou copiar prompt: ${String(err)}`);
+    }
+  }
+
+  async function handleAnalyzeDirect() {
+    if (!onAnalyzeWithAi) return;
+    setAnalyzing(true);
+    setAiError(null);
+    setDirectAiInfo(null);
+    setVerdictSavedMsg(null);
+    try {
+      const res = await onAnalyzeWithAi(goal, targetCards, aiMode);
+      setVerdictText(res.content);
+      const secs = (res.elapsedMs / 1000).toFixed(1);
+      if (res.savedToShelf) {
+        setDirectAiInfo(
+          `Salvo automaticamente na Estante · ${res.model} (${secs}s)`
+        );
+      } else {
+        setDirectAiInfo(
+          `Análise concluída (${res.model} · ${secs}s) — este material ainda não está na Estante; clique em "Salvar veredito" para guardar.`
+        );
+      }
+    } catch (err) {
+      setAiError(`Falha na análise direta com IA: ${String(err)}`);
+    } finally {
+      setAnalyzing(false);
     }
   }
 
@@ -409,27 +465,103 @@ export function DetailDrawer({
             )
           )}
 
-          {/* 1-Click Free AI Bridge */}
+          {/* AI Study Bridge (Direct AI + 1-Click Free Prompt) */}
           <section className="p-5 rounded-[12px] surface-panel space-y-4">
-            <div className="flex items-start justify-between gap-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1">
                 <h3 className="text-[14px] font-medium text-[var(--fg)]">
-                  Ponte 1-clique para IA gratuita
+                  {aiProvider !== "none"
+                    ? "Ponte de estudo com IA"
+                    : "Ponte 1-clique para IA gratuita"}
                 </h3>
                 <p className="text-[13px] text-[var(--dim)] leading-relaxed">
-                  Copia seu objetivo e o conteúdo limpo pronto para colar no
-                  Gemini, ChatGPT ou Claude web.
+                  {aiProvider !== "none"
+                    ? "Analise direto no Crivo ou copie o prompt estruturado para qualquer IA web."
+                    : "Copia seu objetivo e o conteúdo limpo pronto para colar no Gemini, ChatGPT ou Claude web."}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={handleCopyPrompt}
-                className="btn-primary h-9 px-3.5 text-[13px] shrink-0"
-              >
-                <Sparkles size={14} strokeWidth={1.6} />
-                <span>Aprofundar com IA</span>
-              </button>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {aiProvider !== "none" && onAnalyzeWithAi ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleAnalyzeDirect}
+                      disabled={analyzing}
+                      className="btn-primary h-9 px-3.5 text-[13px] disabled:opacity-50"
+                    >
+                      <Sparkles size={14} strokeWidth={1.6} />
+                      <span>{analyzing ? "Analisando..." : "Analisar agora"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyPrompt}
+                      className="btn-secondary h-9 px-3 text-[12px]"
+                    >
+                      <Copy size={13} strokeWidth={1.6} />
+                      <span>Copiar prompt</span>
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleCopyPrompt}
+                    className="btn-primary h-9 px-3.5 text-[13px] shrink-0"
+                  >
+                    <Sparkles size={14} strokeWidth={1.6} />
+                    <span>Aprofundar com IA</span>
+                  </button>
+                )}
+              </div>
             </div>
+
+            {/* Analysis Mode Selector + Quick Settings Link */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--line)]">
+              <div
+                role="group"
+                aria-label="Modo de análise"
+                className="flex items-center gap-1"
+              >
+                <span className="font-mono-tui text-[11px] text-[var(--muted)] mr-1">
+                  modo
+                </span>
+                {AI_MODE_OPTIONS.map((opt) => {
+                  const active = aiMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setAiMode(opt.id)}
+                      className={`px-2.5 py-1 rounded-[6px] text-[12px] transition-colors cursor-pointer ${
+                        active
+                          ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
+                          : "text-[var(--dim)] hover:text-[var(--fg)] hover:bg-[rgba(242,239,233,0.05)]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {aiProvider === "none" && onOpenSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="inline-flex items-center gap-1.5 text-[12px] text-[var(--muted)] hover:text-[var(--accent)] cursor-pointer transition-colors"
+                >
+                  <SlidersHorizontal size={12} strokeWidth={1.6} />
+                  <span>Configurar IA direta</span>
+                </button>
+              )}
+            </div>
+
+            {directAiInfo && (
+              <div className="p-3 rounded-[8px] bg-[var(--accent-soft)] border border-[rgba(212,175,99,0.25)] text-[12px] text-[var(--accent)]">
+                {directAiInfo}
+              </div>
+            )}
 
             {promptFeedback && (
               <div className="p-3 rounded-[8px] bg-[var(--accent-soft)] border border-[rgba(212,175,99,0.25)] text-[12px] text-[var(--accent)]">

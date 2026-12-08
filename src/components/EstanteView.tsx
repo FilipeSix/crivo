@@ -1,4 +1,13 @@
-import { ExternalLink, ScanSearch } from "lucide-react";
+import {
+  CheckCircle2,
+  ExternalLink,
+  FolderOpen,
+  FolderOutput,
+  Route,
+  ScanSearch,
+  Sparkles,
+  X,
+} from "lucide-react";
 import {
   useEffect,
   useLayoutEffect,
@@ -9,8 +18,11 @@ import {
 } from "react";
 import type {
   CollectionSummary,
+  ExportMarkdownResult,
   ShelfItem,
   ShelfStatus,
+  StudyTrail,
+  TrailStage,
 } from "../types/crivo";
 import { AsciiBar } from "./AsciiBar";
 import { ScoreRing } from "./AsciiRadar";
@@ -20,9 +32,47 @@ interface EstanteViewProps {
   items: ShelfItem[];
   collections: CollectionSummary[];
   drawerOpen?: boolean;
+  aiConfigured?: boolean;
+  studyTrail?: StudyTrail | null;
+  loadingTrail?: boolean;
+  exportResult?: ExportMarkdownResult | null;
+  exporting?: boolean;
+  onBuildStudyTrail?: (
+    collection: string | null,
+    useAi: boolean
+  ) => Promise<void> | void;
+  onClearStudyTrail?: () => void;
+  onExportMarkdown?: (collection: string | null) => Promise<void> | void;
+  onOpenExportFolder?: (path: string) => Promise<void> | void;
   onOpenItem: (item: ShelfItem) => void;
   onStatusChange: (id: string, status: ShelfStatus) => void;
   onOpenExternal: (url: string) => void;
+}
+
+const TRAIL_STAGE_META: { id: TrailStage; label: string; sub: string }[] = [
+  {
+    id: "fundamentals",
+    label: "1 · Fundamentos",
+    sub: "Base rápida e introdutória",
+  },
+  {
+    id: "deepening",
+    label: "2 · Aprofundamento",
+    sub: "Aulas, cursos e desenvolvimento",
+  },
+  {
+    id: "practice",
+    label: "3 · Prática & Referência",
+    sub: "Leituras densas, PDFs e consulta",
+  },
+];
+
+function formatTotalMinutes(mins: number): string {
+  if (mins <= 0) return "tempo não estimado";
+  if (mins < 60) return `~${mins} min`;
+  const h = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem > 0 ? `~${h}h ${rem}m` : `~${h}h`;
 }
 
 const STATUS_TABS: { id: ShelfStatus | "all"; label: string }[] = [
@@ -59,6 +109,15 @@ export function EstanteView({
   items,
   collections,
   drawerOpen = false,
+  aiConfigured = false,
+  studyTrail = null,
+  loadingTrail = false,
+  exportResult = null,
+  exporting = false,
+  onBuildStudyTrail,
+  onClearStudyTrail,
+  onExportMarkdown,
+  onOpenExportFolder,
   onOpenItem,
   onStatusChange,
   onOpenExternal,
@@ -143,7 +202,7 @@ export function EstanteView({
   return (
     <div className="space-y-6 pb-20">
       {/* Page Header */}
-      <header className="flex flex-wrap items-baseline justify-between gap-4">
+      <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1">
           <div className="font-mono-tui text-[12px] text-[var(--muted)]">
             ~/estante
@@ -152,11 +211,214 @@ export function EstanteView({
             Estante de estudos
           </h1>
         </div>
-        <span className="font-mono-tui text-[12px] text-[var(--muted)] tabular-nums">
-          SQLite local · {items.length}{" "}
-          {items.length === 1 ? "material salvo" : "materiais salvos"}
-        </span>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="font-mono-tui text-[12px] text-[var(--muted)] tabular-nums mr-1">
+            SQLite local · {items.length}{" "}
+            {items.length === 1 ? "material salvo" : "materiais salvos"}
+          </span>
+          {items.length > 0 && onBuildStudyTrail && (
+            <button
+              type="button"
+              disabled={loadingTrail}
+              onClick={() => void onBuildStudyTrail(selectedCollection, false)}
+              className="btn-secondary h-8 px-3 text-[12px] disabled:opacity-50"
+            >
+              <Route size={14} strokeWidth={1.6} className="text-[var(--accent)]" />
+              <span>{loadingTrail ? "Montando..." : "Montar trilha"}</span>
+            </button>
+          )}
+          {items.length > 0 && onExportMarkdown && (
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() => void onExportMarkdown(selectedCollection)}
+              className="btn-secondary h-8 px-3 text-[12px] disabled:opacity-50"
+            >
+              <FolderOutput
+                size={14}
+                strokeWidth={1.6}
+                className="text-[var(--accent)]"
+              />
+              <span>{exporting ? "Exportando..." : "Exportar Markdown"}</span>
+            </button>
+          )}
+        </div>
       </header>
+
+      {/* Export Confirmation Bar */}
+      {exportResult && (
+        <div className="surface-panel rounded-[10px] border-[rgba(212,175,99,0.28)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-[12px]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <CheckCircle2
+              size={15}
+              strokeWidth={1.7}
+              className="text-[var(--ok)] shrink-0"
+            />
+            <span className="text-[var(--fg)]">
+              <strong className="font-medium">
+                {exportResult.filesWritten}{" "}
+                {exportResult.filesWritten === 1
+                  ? "arquivo exportado"
+                  : "arquivos exportados"}
+              </strong>{" "}
+              ({exportResult.style === "obsidian" ? "Obsidian" : "Markdown"}) em{" "}
+              <span className="font-mono-tui text-[var(--dim)] break-all">
+                {exportResult.outputDir}
+              </span>
+            </span>
+          </div>
+          {onOpenExportFolder && (
+            <button
+              type="button"
+              onClick={() => void onOpenExportFolder(exportResult.outputDir)}
+              className="btn-secondary h-7 px-2.5 text-[12px] shrink-0"
+            >
+              <FolderOpen size={13} strokeWidth={1.6} />
+              <span>Abrir pasta</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Collapsible Auto Study Trail Panel */}
+      {studyTrail && (
+        <section
+          aria-label="Trilha de estudo sugerida"
+          className="surface-panel rounded-[12px] overflow-hidden"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-[var(--line)] bg-[rgba(255,255,255,0.015)]">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Route size={15} strokeWidth={1.6} className="text-[var(--accent)]" />
+              <h2 className="text-[14px] font-medium text-[var(--fg)]">
+                Trilha de estudo · {studyTrail.collectionLabel}
+              </h2>
+              <span className="font-mono-tui text-[11px] text-[var(--muted)] tabular-nums">
+                {studyTrail.totalItems}{" "}
+                {studyTrail.totalItems === 1 ? "etapa" : "etapas"} ·{" "}
+                {formatTotalMinutes(studyTrail.totalEstimatedMinutes)}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {onBuildStudyTrail && (
+                <button
+                  type="button"
+                  disabled={loadingTrail}
+                  onClick={() => void onBuildStudyTrail(selectedCollection, true)}
+                  title={
+                    aiConfigured
+                      ? "Usar IA configurada para enriquecer o roteiro"
+                      : "Configure um provedor em Configurações para enriquecer com IA"
+                  }
+                  className="btn-secondary h-7 px-2.5 text-[12px] disabled:opacity-50"
+                >
+                  <Sparkles
+                    size={12}
+                    strokeWidth={1.6}
+                    className="text-[var(--accent)]"
+                  />
+                  <span>
+                    {loadingTrail
+                      ? "Enriquecendo..."
+                      : "Enriquecer roteiro com IA"}
+                  </span>
+                </button>
+              )}
+              {onClearStudyTrail && (
+                <button
+                  type="button"
+                  onClick={onClearStudyTrail}
+                  aria-label="Fechar trilha"
+                  className="btn-ghost h-7 w-7 p-0 flex items-center justify-center"
+                >
+                  <X size={14} strokeWidth={1.6} />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="p-5 space-y-4">
+            {studyTrail.aiWarning && (
+              <div className="rounded-[8px] border border-[rgba(232,168,56,0.3)] bg-[rgba(232,168,56,0.08)] px-3.5 py-2.5 text-[12px] text-[var(--warn)]">
+                {studyTrail.aiWarning}
+              </div>
+            )}
+
+            {studyTrail.aiGuidance && (
+              <div className="rounded-[10px] border border-[rgba(212,175,99,0.28)] bg-[var(--accent-soft)] p-4 space-y-1.5">
+                <div className="font-mono-tui text-[11px] text-[var(--accent)]">
+                  Roteiro enriquecido pela IA
+                </div>
+                <p className="text-[13px] text-[var(--fg)] leading-relaxed whitespace-pre-wrap">
+                  {studyTrail.aiGuidance}
+                </p>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {TRAIL_STAGE_META.map((stage) => {
+                const stageSteps = studyTrail.steps.filter(
+                  (s) => s.stage === stage.id
+                );
+                if (stageSteps.length === 0) return null;
+                return (
+                  <div
+                    key={stage.id}
+                    className="rounded-[10px] border border-[var(--line)] bg-[var(--bg-deep)] p-3.5 space-y-2.5"
+                  >
+                    <div className="space-y-0.5 pb-2 border-b border-[var(--line)]">
+                      <div className="font-mono-tui text-[12px] font-medium text-[var(--accent)]">
+                        {stage.label}
+                      </div>
+                      <div className="text-[11px] text-[var(--muted)]">
+                        {stage.sub}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      {stageSteps.map((step) => {
+                        const matched = items.find(
+                          (it) => it.id === step.shelfItemId
+                        );
+                        return (
+                          <button
+                            key={step.shelfItemId}
+                            type="button"
+                            onClick={() => {
+                              if (matched) onOpenItem(matched);
+                            }}
+                            className="w-full text-left rounded-[8px] border border-[var(--line)] bg-[var(--bg-card)] hover:border-[var(--line-strong)] hover:bg-[var(--bg-raised)] px-3 py-2.5 space-y-1 transition-colors cursor-pointer"
+                          >
+                            <div className="flex items-start justify-between gap-2 text-[13px] text-[var(--fg)] font-medium leading-snug">
+                              <span>
+                                {step.order}. {step.title}
+                              </span>
+                              {step.status === "done" && (
+                                <span className="font-mono-tui text-[11px] text-[var(--ok)] shrink-0">
+                                  ✓
+                                </span>
+                              )}
+                            </div>
+                            <div className="font-mono-tui text-[11px] text-[var(--muted)] flex items-center gap-2">
+                              <span>{step.score}/100</span>
+                              <span>· {step.estimatedLabel}</span>
+                              <span>· {step.language}</span>
+                            </div>
+                            <div className="text-[11px] text-[var(--dim)] leading-snug">
+                              {step.rationale}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Filter & Collections Bar */}
       <div className="surface-command rounded-[12px] overflow-hidden">

@@ -4,15 +4,20 @@ import { BootSplash } from "./components/BootSplash";
 import { DetailDrawer } from "./components/DetailDrawer";
 import { EstanteView } from "./components/EstanteView";
 import { RadarView } from "./components/RadarView";
+import { SettingsModal } from "./components/SettingsModal";
 import { Sidebar, type ActiveView } from "./components/Sidebar";
 import { VigiasView } from "./components/VigiasView";
 import { canonicalizeUrl } from "./lib/batchUrls";
 import {
+  analyzeWithAi,
   buildAiPrompt,
+  buildStudyTrail,
   copyToClipboard,
   createWatch,
   deleteShelfItem,
   deleteWatch,
+  exportShelfMarkdown,
+  getAppSettings,
   inspectBatch,
   inspectUrl,
   listCollections,
@@ -21,35 +26,55 @@ import {
   listWatchFindings,
   markAllFindingsSeen,
   onTelemetry,
+  openExportFolder,
   openExternalUrl,
   runDueWatches,
   runWatch,
   saveAiVerdict,
+  saveAppSettings,
   saveBatchToShelf,
   saveToShelf,
   searchMaterials,
+  testAiConnection,
   updateFindingStatus,
   updateShelfItem,
   updateWatch,
 } from "./lib/tauri";
 import type {
+  AiAnalysisMode,
+  AiAnalysisResult,
+  AiConnectionTestResult,
   AiPromptBundle,
+  AppSettingsView,
   BatchInspectRequest,
   BatchSummaryMeta,
   CollectionSummary,
   CreateWatchRequest,
   DifficultyLevel,
+  ExportMarkdownResult,
   LanguageFilter,
   MaterialCard,
   RadarWatch,
+  SaveAppSettingsRequest,
   SearchRequest,
   SearchResponse,
   ShelfItem,
   ShelfStatus,
+  StudyTrail,
   TelemetryEvent,
   UpdateWatchRequest,
   WatchFinding,
 } from "./types/crivo";
+
+const DEFAULT_SETTINGS: AppSettingsView = {
+  aiProvider: "none",
+  aiBaseUrl: "",
+  aiModel: "",
+  hasApiKey: false,
+  apiKeyMask: null,
+  exportDir: "",
+  exportStyle: "obsidian",
+};
 
 export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>("radar");
@@ -75,6 +100,15 @@ export default function App() {
   const [compareCards, setCompareCards] = useState<MaterialCard[] | undefined>(
     undefined
   );
+  const [appSettings, setAppSettings] =
+    useState<AppSettingsView>(DEFAULT_SETTINGS);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [studyTrail, setStudyTrail] = useState<StudyTrail | null>(null);
+  const [loadingTrail, setLoadingTrail] = useState(false);
+  const [exportResult, setExportResult] = useState<ExportMarkdownResult | null>(
+    null
+  );
+  const [exporting, setExporting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -144,10 +178,22 @@ export default function App() {
     }
   }, []);
 
+  const refreshSettings = useCallback(async () => {
+    try {
+      const s = await getAppSettings();
+      if (s && typeof s.aiProvider === "string") {
+        setAppSettings(s);
+      }
+    } catch {
+      // Ignore outside Tauri runtime
+    }
+  }, []);
+
   useEffect(() => {
     void refreshShelf();
     void refreshWatches();
-  }, [refreshShelf, refreshWatches]);
+    void refreshSettings();
+  }, [refreshShelf, refreshWatches, refreshSettings]);
 
   // Silent overdue watch check on app startup (disabled in unit tests)
   useEffect(() => {
@@ -219,12 +265,16 @@ export default function App() {
         target?.isContentEditable;
 
       if (e.key === "Escape") {
+        if (settingsOpen) {
+          setSettingsOpen(false);
+          return;
+        }
         setDrawerCard(null);
         setCompareCards(undefined);
         return;
       }
 
-      if (isTyping) return;
+      if (isTyping || settingsOpen) return;
 
       if (e.key === "/") {
         e.preventDefault();
@@ -241,7 +291,7 @@ export default function App() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [switchView]);
+  }, [switchView, settingsOpen]);
 
   const savedUrls = useMemo(
     () => new Set(shelfItems.map((i) => canonicalizeUrl(i.url))),
@@ -575,16 +625,90 @@ export default function App() {
 
   async function handleCopyAiPrompt(
     goal: string,
-    cards: MaterialCard[]
+    cards: MaterialCard[],
+    mode?: AiAnalysisMode
   ): Promise<AiPromptBundle> {
     try {
-      const bundle = await buildAiPrompt(goal, cards);
+      const bundle = await buildAiPrompt(goal, cards, mode);
       await copyToClipboard(bundle.prompt);
       showToast("Prompt copiado para a área de transferência");
       return bundle;
     } catch (err) {
       showToast(`Erro ao copiar prompt: ${String(err)}`);
       throw err;
+    }
+  }
+
+  async function handleAnalyzeWithAi(
+    goal: string,
+    cards: MaterialCard[],
+    mode: AiAnalysisMode
+  ): Promise<AiAnalysisResult> {
+    try {
+      const result = await analyzeWithAi(goal, cards, mode, true);
+      if (result.savedToShelf) {
+        await refreshShelf();
+      }
+      showToast("Análise direta com IA concluída");
+      return result;
+    } catch (err) {
+      showToast(`Erro na análise com IA: ${String(err)}`);
+      throw err;
+    }
+  }
+
+  async function handleSaveSettings(
+    req: SaveAppSettingsRequest
+  ): Promise<AppSettingsView> {
+    const saved = await saveAppSettings(req);
+    setAppSettings(saved);
+    showToast("Configurações salvas");
+    return saved;
+  }
+
+  async function handleTestAiConnection(
+    req: SaveAppSettingsRequest
+  ): Promise<AiConnectionTestResult> {
+    return testAiConnection(req);
+  }
+
+  async function handleBuildStudyTrail(
+    collection: string | null,
+    useAi: boolean
+  ) {
+    setLoadingTrail(true);
+    try {
+      const trail = await buildStudyTrail(collection, useAi);
+      setStudyTrail(trail);
+    } catch (err) {
+      showToast(`Erro ao montar trilha: ${String(err)}`);
+    } finally {
+      setLoadingTrail(false);
+    }
+  }
+
+  async function handleExportMarkdown(collection: string | null) {
+    setExporting(true);
+    try {
+      const res = await exportShelfMarkdown(collection);
+      setExportResult(res);
+      showToast(
+        `${res.filesWritten} ${
+          res.filesWritten === 1 ? "arquivo exportado" : "arquivos exportados"
+        }`
+      );
+    } catch (err) {
+      showToast(`Erro ao exportar Markdown: ${String(err)}`);
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function handleOpenExportFolder(path: string) {
+    try {
+      await openExportFolder(path);
+    } catch (err) {
+      showToast(`Erro ao abrir pasta: ${String(err)}`);
     }
   }
 
@@ -598,6 +722,10 @@ export default function App() {
       throw err;
     }
   }
+
+  const anyOverlayOpen = Boolean(
+    settingsOpen || drawerCard || (compareCards?.length ?? 0) >= 2
+  );
 
   const hasResultsOnScreen =
     renderedView === "radar" && (response?.approved.length ?? 0) > 0;
@@ -623,6 +751,8 @@ export default function App() {
         collections={collections}
         lastResponse={response}
         telemetryEvents={events}
+        aiProvider={appSettings.aiProvider}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
 
       <main className="relative z-[1] flex-1 min-w-0 h-screen overflow-y-auto px-8 py-7">
@@ -643,7 +773,7 @@ export default function App() {
               collections={collections.map((c) => c.name)}
               lastSearchRequest={lastSearchRequest}
               existingWatches={watches}
-              drawerOpen={Boolean(drawerCard || (compareCards?.length ?? 0) >= 2)}
+              drawerOpen={anyOverlayOpen}
               searchInputRef={searchInputRef}
               onSearch={handleSearch}
               onInspectUrl={handleInspectUrl}
@@ -667,7 +797,16 @@ export default function App() {
             <EstanteView
               items={shelfItems}
               collections={collections}
-              drawerOpen={Boolean(drawerCard || (compareCards?.length ?? 0) >= 2)}
+              drawerOpen={anyOverlayOpen}
+              aiConfigured={appSettings.aiProvider !== "none"}
+              studyTrail={studyTrail}
+              loadingTrail={loadingTrail}
+              exportResult={exportResult}
+              exporting={exporting}
+              onBuildStudyTrail={handleBuildStudyTrail}
+              onClearStudyTrail={() => setStudyTrail(null)}
+              onExportMarkdown={handleExportMarkdown}
+              onOpenExportFolder={handleOpenExportFolder}
               onOpenItem={(item) => {
                 setCompareCards(undefined);
                 setDrawerGoal(`Estudar material salvo em #${item.collection}`);
@@ -686,7 +825,7 @@ export default function App() {
               savedUrls={savedUrls}
               scanning={watchScanning}
               runningWatchId={runningWatchId}
-              drawerOpen={Boolean(drawerCard || (compareCards?.length ?? 0) >= 2)}
+              drawerOpen={anyOverlayOpen}
               onCreateWatch={handleCreateWatch}
               onUpdateWatch={handleUpdateWatch}
               onDeleteWatch={handleDeleteWatch}
@@ -712,6 +851,7 @@ export default function App() {
         shelfItem={activeShelfItem}
         collections={collections.map((c) => c.name)}
         goal={drawerGoal}
+        aiProvider={appSettings.aiProvider}
         onClose={() => {
           setDrawerCard(null);
           setCompareCards(undefined);
@@ -721,7 +861,21 @@ export default function App() {
         onUpdateShelfItem={handleUpdateShelfItem}
         onDeleteShelfItem={handleDeleteShelfItem}
         onCopyAiPrompt={handleCopyAiPrompt}
+        onAnalyzeWithAi={handleAnalyzeWithAi}
+        onOpenSettings={() => {
+          setDrawerCard(null);
+          setCompareCards(undefined);
+          setSettingsOpen(true);
+        }}
         onSaveVerdict={handleSaveVerdict}
+      />
+
+      <SettingsModal
+        open={settingsOpen}
+        settings={appSettings}
+        onClose={() => setSettingsOpen(false)}
+        onSave={handleSaveSettings}
+        onTestConnection={handleTestAiConnection}
       />
 
       {toast && (

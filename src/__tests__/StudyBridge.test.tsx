@@ -1,9 +1,36 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import App from "../App";
+import { DetailDrawer } from "../components/DetailDrawer";
+import { EstanteView } from "../components/EstanteView";
 import { SettingsModal } from "../components/SettingsModal";
 import { Sidebar } from "../components/Sidebar";
-import type { AppSettingsView } from "../types/crivo";
+import type {
+  AppSettingsView,
+  ExportMarkdownResult,
+  MaterialCard,
+  ShelfItem,
+  StudyTrail,
+} from "../types/crivo";
+
+const invokeMock = vi.fn();
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => invokeMock(...args),
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn().mockResolvedValue(() => {}),
+}));
+
+vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({
+  writeText: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("@tauri-apps/plugin-opener", () => ({
+  openUrl: vi.fn().mockResolvedValue(undefined),
+}));
 
 const BASE_SETTINGS: AppSettingsView = {
   aiProvider: "none",
@@ -160,6 +187,386 @@ describe("SettingsModal", () => {
           clearApiKey: true,
         })
       );
+    });
+  });
+});
+
+function makeCard(id: string, title: string, score = 88): MaterialCard {
+  return {
+    id,
+    url: `https://example.com/${id}`,
+    title,
+    format: "guide",
+    language: "EN",
+    sourceLabel: "Docs",
+    authorOrChannel: "Author",
+    publishedYear: 2026,
+    estimatedLabel: "15 min",
+    isFree: true,
+    score,
+    breakdown: {
+      coverage: 90,
+      density: 86,
+      trust: 88,
+      studyFit: 85,
+      querylessMode: false,
+    },
+    delivers: ["Fundamentos claros"],
+    warnings: [],
+    whyPassed: ["Fonte oficial"],
+    excerpts: [],
+    extractedTextPreview: "Preview text for AI.",
+  };
+}
+
+function makeShelfItem(
+  id: string,
+  title: string,
+  collection = "Rust"
+): ShelfItem {
+  const card = makeCard(id, title, 90);
+  return {
+    id,
+    url: card.url,
+    collection,
+    status: "toStudy",
+    notes: "",
+    aiVerdict: null,
+    card,
+    createdAt: "2026-12-08T10:00:00Z",
+    updatedAt: "2026-12-08T10:00:00Z",
+  };
+}
+
+describe("DetailDrawer direct AI & analysis modes", () => {
+  it("shows mode pills, Configurar IA direta when unconfigured, and Analisar agora when configured", async () => {
+    const user = userEvent.setup();
+    const card = makeCard("rust-1", "Rust Async Primer", 92);
+    const onOpenSettings = vi.fn();
+    const onAnalyzeWithAi = vi.fn().mockResolvedValue({
+      content: "Resumo estruturado gerado pelo Ollama.",
+      mode: "summary",
+      provider: "ollama",
+      model: "llama3.2",
+      elapsedMs: 310,
+      savedToShelf: true,
+    });
+
+    const { rerender } = render(
+      <DetailDrawer
+        card={card}
+        shelfItem={null}
+        collections={["Rust"]}
+        goal="aprender rust async"
+        aiProvider="none"
+        onOpenSettings={onOpenSettings}
+        onAnalyzeWithAi={onAnalyzeWithAi}
+        onClose={vi.fn()}
+        onOpenExternal={vi.fn()}
+        onSaveToShelf={vi.fn()}
+        onUpdateShelfItem={vi.fn()}
+        onDeleteShelfItem={vi.fn()}
+        onCopyAiPrompt={vi.fn()}
+        onSaveVerdict={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole("button", { name: /^veredito$/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^resumo$/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^roteiro$/i })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /configurar ia direta/i }));
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+
+    // Rerender with Ollama configured
+    rerender(
+      <DetailDrawer
+        card={card}
+        shelfItem={makeShelfItem("rust-1", "Rust Async Primer", "Rust")}
+        collections={["Rust"]}
+        goal="aprender rust async"
+        aiProvider="ollama"
+        onOpenSettings={onOpenSettings}
+        onAnalyzeWithAi={onAnalyzeWithAi}
+        onClose={vi.fn()}
+        onOpenExternal={vi.fn()}
+        onSaveToShelf={vi.fn()}
+        onUpdateShelfItem={vi.fn()}
+        onDeleteShelfItem={vi.fn()}
+        onCopyAiPrompt={vi.fn()}
+        onSaveVerdict={vi.fn()}
+      />
+    );
+
+    await user.click(screen.getByRole("button", { name: /^resumo$/i }));
+    await user.click(screen.getByRole("button", { name: /analisar agora/i }));
+
+    await waitFor(() => {
+      expect(onAnalyzeWithAi).toHaveBeenCalledWith(
+        "aprender rust async",
+        [card],
+        "summary"
+      );
+    });
+
+    const textarea = screen.getByPlaceholderText(
+      /cole aqui o veredito/i
+    ) as HTMLTextAreaElement;
+    expect(textarea.value).toBe("Resumo estruturado gerado pelo Ollama.");
+    expect(
+      screen.getByText(/salvo automaticamente na estante/i)
+    ).toBeInTheDocument();
+  });
+
+  it("shows unsaved hint when direct AI succeeds on a card not yet in Estante", async () => {
+    const user = userEvent.setup();
+    const card = makeCard("unsaved-1", "Unsaved Guide", 86);
+    const onAnalyzeWithAi = vi.fn().mockResolvedValue({
+      content: "Veredito direto para item não salvo.",
+      mode: "verdict",
+      provider: "ollama",
+      model: "llama3.2",
+      elapsedMs: 180,
+      savedToShelf: false,
+    });
+
+    render(
+      <DetailDrawer
+        card={card}
+        shelfItem={null}
+        collections={["Gerais"]}
+        goal="estudar"
+        aiProvider="ollama"
+        onAnalyzeWithAi={onAnalyzeWithAi}
+        onClose={vi.fn()}
+        onOpenExternal={vi.fn()}
+        onSaveToShelf={vi.fn()}
+        onUpdateShelfItem={vi.fn()}
+        onDeleteShelfItem={vi.fn()}
+        onCopyAiPrompt={vi.fn()}
+        onSaveVerdict={vi.fn()}
+      />
+    );
+
+    await user.click(screen.getByRole("button", { name: /analisar agora/i }));
+    expect(
+      await screen.findByText(/ainda não está na estante/i)
+    ).toBeInTheDocument();
+  });
+});
+
+describe("EstanteView study trail & Markdown export", () => {
+  it("renders Montar trilha & Exportar Markdown, shows 3-stage trail + aiWarning, and export banner with Abrir pasta", async () => {
+    const user = userEvent.setup();
+    const item1 = makeShelfItem("s1", "Rust Basics Guide", "Rust");
+    const item2 = makeShelfItem("s2", "Async Tokio Deep Dive", "Rust");
+    const onBuildStudyTrail = vi.fn();
+    const onExportMarkdown = vi.fn();
+    const onOpenExportFolder = vi.fn();
+    const onOpenItem = vi.fn();
+
+    const trail: StudyTrail = {
+      collectionLabel: "Rust",
+      totalItems: 2,
+      totalEstimatedMinutes: 55,
+      steps: [
+        {
+          order: 1,
+          stage: "fundamentals",
+          shelfItemId: item1.id,
+          title: item1.card.title,
+          url: item1.url,
+          format: "guide",
+          language: "EN",
+          estimatedLabel: "15 min",
+          estimatedMinutes: 15,
+          status: "toStudy",
+          score: 90,
+          rationale: "Introdução rápida para construir base",
+        },
+        {
+          order: 2,
+          stage: "deepening",
+          shelfItemId: item2.id,
+          title: item2.card.title,
+          url: item2.url,
+          format: "course",
+          language: "EN",
+          estimatedLabel: "40 min",
+          estimatedMinutes: 40,
+          status: "toStudy",
+          score: 88,
+          rationale: "Aprofundamento estruturado",
+        },
+      ],
+      aiGuidance: null,
+      aiWarning: "Provedor de IA não configurado — exibindo trilha determinística.",
+    };
+
+    const exportResult: ExportMarkdownResult = {
+      outputDir: "C:\\Users\\Filipe\\Documents\\Crivo-Notas\\Rust",
+      filesWritten: 3,
+      indexPath: "C:\\Users\\Filipe\\Documents\\Crivo-Notas\\Rust\\_Índice.md",
+      style: "obsidian",
+    };
+
+    render(
+      <EstanteView
+        items={[item1, item2]}
+        collections={[{ name: "Rust", total: 2, done: 0, studying: 0 }]}
+        aiConfigured={true}
+        studyTrail={trail}
+        exportResult={exportResult}
+        onBuildStudyTrail={onBuildStudyTrail}
+        onClearStudyTrail={vi.fn()}
+        onExportMarkdown={onExportMarkdown}
+        onOpenExportFolder={onOpenExportFolder}
+        onOpenItem={onOpenItem}
+        onStatusChange={vi.fn()}
+        onOpenExternal={vi.fn()}
+      />
+    );
+
+    await user.click(screen.getByRole("button", { name: /montar trilha/i }));
+    expect(onBuildStudyTrail).toHaveBeenCalledWith(null, false);
+
+    // 3-stage trail panel content + AI enrichment trigger + warning
+    expect(screen.getByText(/1 · fundamentos/i)).toBeInTheDocument();
+    expect(screen.getByText(/2 · aprofundamento/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/exibindo trilha determinística/i)
+    ).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: /enriquecer roteiro com ia/i })
+    );
+    expect(onBuildStudyTrail).toHaveBeenCalledWith(null, true);
+
+    await user.click(
+      screen.getByRole("button", { name: /1\.\s*rust basics guide/i })
+    );
+    expect(onOpenItem).toHaveBeenCalledWith(item1);
+
+    // Export Markdown & Abrir pasta
+    await user.click(
+      screen.getByRole("button", { name: /exportar markdown/i })
+    );
+    expect(onExportMarkdown).toHaveBeenCalledWith(null);
+
+    expect(screen.getByText(/3 arquivos exportados/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /abrir pasta/i }));
+    expect(onOpenExportFolder).toHaveBeenCalledWith(exportResult.outputDir);
+  });
+});
+
+describe("App Phase 3 Study Bridge integration", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    window.sessionStorage.setItem("crivo:booted", "1");
+  });
+
+  it("opens Configurações, saves Ollama, runs Analisar agora in DetailDrawer, and exports Markdown in Estante", async () => {
+    const user = userEvent.setup();
+    const savedItem = makeShelfItem("s1", "Tokio Async Book", "Rust");
+    let currentSettings: AppSettingsView = { ...BASE_SETTINGS };
+
+    invokeMock.mockImplementation((cmd: string, args?: Record<string, unknown>) => {
+      switch (cmd) {
+        case "list_shelf":
+          return Promise.resolve([savedItem]);
+        case "list_collections":
+          return Promise.resolve([{ name: "Rust", total: 1, done: 0, studying: 0 }]);
+        case "list_watches":
+          return Promise.resolve([]);
+        case "list_watch_findings":
+          return Promise.resolve([]);
+        case "get_app_settings":
+          return Promise.resolve(currentSettings);
+        case "save_app_settings": {
+          const req = (args as { request: { aiProvider: AppSettingsView["aiProvider"]; aiBaseUrl: string; aiModel: string; exportDir: string; exportStyle: AppSettingsView["exportStyle"] } }).request;
+          currentSettings = {
+            ...currentSettings,
+            aiProvider: req.aiProvider,
+            aiBaseUrl: req.aiBaseUrl,
+            aiModel: req.aiModel,
+            exportDir: req.exportDir,
+            exportStyle: req.exportStyle,
+          };
+          return Promise.resolve(currentSettings);
+        }
+        case "analyze_with_ai":
+          return Promise.resolve({
+            content: "Veredito automático do Ollama.",
+            mode: "verdict",
+            provider: "ollama",
+            model: "llama3.2",
+            elapsedMs: 120,
+            savedToShelf: true,
+          });
+        case "export_shelf_markdown":
+          return Promise.resolve({
+            outputDir: "C:\\Users\\Filipe\\Documents\\Crivo-Notas",
+            filesWritten: 2,
+            indexPath: "C:\\Users\\Filipe\\Documents\\Crivo-Notas\\_Índice.md",
+            style: "obsidian",
+          });
+        case "open_export_folder":
+          return Promise.resolve(undefined);
+        default:
+          return Promise.resolve([]);
+      }
+    });
+
+    render(<App />);
+
+    // 1. Open Configurações from Sidebar and save Ollama
+    await user.click(screen.getByRole("button", { name: /configurações/i }));
+    await user.click(screen.getByRole("button", { name: /ollama local/i }));
+    await user.click(screen.getByRole("button", { name: /^salvar$/i }));
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith(
+        "save_app_settings",
+        expect.anything()
+      );
+    });
+    expect(screen.getByText(/ia:\s*ollama/i)).toBeInTheDocument();
+
+    // 2. Navigate to Estante, open Raio-X, click Analisar agora
+    await user.click(screen.getByRole("button", { name: /estante/i }));
+    await waitFor(() => {
+      expect(screen.getAllByText("Tokio Async Book").length).toBeGreaterThan(0);
+    });
+
+    await user.click(screen.getByRole("button", { name: /raio-x/i }));
+    await user.click(screen.getByRole("button", { name: /analisar agora/i }));
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith(
+        "analyze_with_ai",
+        expect.objectContaining({
+          mode: "verdict",
+          autoSaveVerdict: true,
+        })
+      );
+    });
+
+    // Close drawer and click Exportar Markdown + Abrir pasta
+    await user.keyboard("{Escape}");
+    await user.click(
+      screen.getByRole("button", { name: /exportar markdown/i })
+    );
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("export_shelf_markdown", {
+        collection: null,
+      });
+    });
+
+    await user.click(
+      await screen.findByRole("button", { name: /abrir pasta/i })
+    );
+    expect(invokeMock).toHaveBeenCalledWith("open_export_folder", {
+      path: "C:\\Users\\Filipe\\Documents\\Crivo-Notas",
     });
   });
 });
