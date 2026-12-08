@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -10,14 +11,17 @@ use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 use url::Url;
 
 use crate::ai_bridge;
+use crate::ai_client;
 use crate::batch::{infer_format_from_url, prepare_batch_urls, BATCH_CONCURRENCY};
 use crate::db::Database;
+use crate::exporter;
 use crate::models::{
-    AiPromptBundle, BatchInspectRequest, BatchInspectResponse, CollectionSummary,
-    CreateWatchRequest, DifficultyLevel, DiscardedMaterial, FindingStatus, InspectedContent,
-    LanguageFilter, MaterialCard, RadarWatch, RawCandidate, SearchRequest, SearchResponse,
-    ShelfItem, ShelfStatus, TelemetryEvent, TelemetryStatus, UpdateWatchRequest, WatchFinding,
-    WatchRunResult,
+    AiAnalysisMode, AiAnalysisResult, AiConnectionTestResult, AiPromptBundle, AiProvider,
+    AppSettingsView, BatchInspectRequest, BatchInspectResponse, CollectionSummary,
+    CreateWatchRequest, DifficultyLevel, DiscardedMaterial, ExportMarkdownResult, FindingStatus,
+    InspectedContent, LanguageFilter, MaterialCard, RadarWatch, RawCandidate,
+    SaveAppSettingsRequest, SearchRequest, SearchResponse, ShelfItem, ShelfStatus, StudyTrail,
+    TelemetryEvent, TelemetryStatus, UpdateWatchRequest, WatchFinding, WatchRunResult,
 };
 use crate::query::{build_study_search_query, parse_user_query};
 use crate::scoring::{
@@ -29,11 +33,14 @@ use crate::sources::{
     SearchQuerySet, SourceError,
 };
 use crate::text::{build_concept_groups, expand_bilingual_query};
+use crate::trail;
 
 pub struct AppState {
     pub db: Database,
     pub client: reqwest::Client,
+    pub ai_client: reqwest::Client,
     pub watch_lock: AsyncMutex<()>,
+    pub default_export_dir: PathBuf,
 }
 
 const MAX_AUTO_DUE_WATCHES: usize = 5;
@@ -379,11 +386,19 @@ pub fn delete_shelf_item(state: State<'_, AppState>, id: String) -> Result<(), S
 }
 
 #[tauri::command]
-pub fn build_ai_prompt(goal: String, cards: Vec<MaterialCard>) -> Result<AiPromptBundle, String> {
+pub fn build_ai_prompt(
+    goal: String,
+    cards: Vec<MaterialCard>,
+    mode: Option<AiAnalysisMode>,
+) -> Result<AiPromptBundle, String> {
     if cards.is_empty() {
         return Err("Selecione ao menos um material para gerar o prompt.".into());
     }
-    Ok(ai_bridge::build_prompt(&goal, &cards))
+    Ok(ai_bridge::build_prompt_with_mode(
+        &goal,
+        &cards,
+        mode.unwrap_or(AiAnalysisMode::Verdict),
+    ))
 }
 
 #[tauri::command]
@@ -941,6 +956,284 @@ pub async fn run_due_watches(
     Ok(results)
 }
 
+pub fn validate_export_open_target(
+    configured_root: &Path,
+    requested: Option<&str>,
+) -> Result<PathBuf, String> {
+    if !configured_root.exists() {
+        std::fs::create_dir_all(configured_root)
+            .map_err(|e| format!("Não foi possível criar a pasta de exportação: {}", e))?;
+    }
+    let canon_root = std::fs::canonicalize(configured_root)
+        .map_err(|e| format!("Pasta de exportação inválida: {}", e))?;
+
+    let candidate = match requested.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(req) => PathBuf::from(req),
+        None => return Ok(canon_root),
+    };
+
+    let canon_target = std::fs::canonicalize(&candidate)
+        .map_err(|_| "A pasta solicitada não existe ou não pode ser acessada.".to_string())?;
+
+    if !canon_target.is_dir() {
+        return Err("O caminho solicitado não é uma pasta.".into());
+    }
+    if !canon_target.starts_with(&canon_root) {
+        return Err(
+            "Acesso bloqueado: só é permitido abrir pastas dentro do diretório de exportação configurado."
+                .into(),
+        );
+    }
+    Ok(canon_target)
+}
+
+#[tauri::command]
+pub fn get_app_settings(state: State<'_, AppState>) -> Result<AppSettingsView, String> {
+    state
+        .db
+        .get_app_settings(&state.default_export_dir)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn save_app_settings(
+    state: State<'_, AppState>,
+    request: SaveAppSettingsRequest,
+) -> Result<AppSettingsView, String> {
+    if request.ai_provider != AiProvider::None {
+        let candidate_url = if request.ai_base_url.trim().is_empty() {
+            request.ai_provider.default_base_url()
+        } else {
+            request.ai_base_url.trim()
+        };
+        ai_client::validate_ai_base_url(candidate_url)?;
+    }
+    state
+        .db
+        .save_app_settings(&request, &state.default_export_dir)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn test_ai_connection(
+    state: State<'_, AppState>,
+    request: Option<SaveAppSettingsRequest>,
+) -> Result<AiConnectionTestResult, String> {
+    let (provider, base_url, model, api_key) = if let Some(req) = request {
+        let base = if req.ai_base_url.trim().is_empty() {
+            req.ai_provider.default_base_url().to_string()
+        } else {
+            req.ai_base_url.trim().to_string()
+        };
+        let mdl = if req.ai_model.trim().is_empty() {
+            req.ai_provider.default_model().to_string()
+        } else {
+            req.ai_model.trim().to_string()
+        };
+        let key = if req.clear_api_key {
+            None
+        } else if let Some(inline) = req
+            .ai_api_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(inline.to_string())
+        } else {
+            state
+                .db
+                .resolve_ai_api_key(req.ai_provider, &base)
+                .map_err(|e| e.to_string())?
+        };
+        (req.ai_provider, base, mdl, key)
+    } else {
+        let view = state
+            .db
+            .get_app_settings(&state.default_export_dir)
+            .map_err(|e| e.to_string())?;
+        let key = state
+            .db
+            .resolve_ai_api_key(view.ai_provider, &view.ai_base_url)
+            .map_err(|e| e.to_string())?;
+        (view.ai_provider, view.ai_base_url, view.ai_model, key)
+    };
+
+    Ok(ai_client::test_connection(
+        &state.ai_client,
+        provider,
+        &base_url,
+        &model,
+        api_key.as_deref(),
+    )
+    .await)
+}
+
+#[tauri::command]
+pub async fn analyze_with_ai(
+    state: State<'_, AppState>,
+    goal: String,
+    cards: Vec<MaterialCard>,
+    mode: AiAnalysisMode,
+    auto_save_verdict: bool,
+) -> Result<AiAnalysisResult, String> {
+    if cards.is_empty() {
+        return Err("Selecione ao menos um material para analisar.".into());
+    }
+    let settings = state
+        .db
+        .get_app_settings(&state.default_export_dir)
+        .map_err(|e| e.to_string())?;
+    if settings.ai_provider == AiProvider::None {
+        return Err(
+            "Configure um provedor de IA nas Configurações antes de analisar diretamente.".into(),
+        );
+    }
+    let api_key = state
+        .db
+        .resolve_ai_api_key(settings.ai_provider, &settings.ai_base_url)
+        .map_err(|e| e.to_string())?;
+
+    let bundle = ai_bridge::build_prompt_with_mode(&goal, &cards, mode);
+    let start = Instant::now();
+    let content = ai_client::run_completion(
+        &state.ai_client,
+        settings.ai_provider,
+        &settings.ai_base_url,
+        &settings.ai_model,
+        api_key.as_deref(),
+        &bundle.prompt,
+    )
+    .await?;
+    let elapsed_ms = start.elapsed().as_millis() as u64;
+
+    let saved_to_shelf = if auto_save_verdict {
+        let updated = state
+            .db
+            .attach_ai_verdict_if_saved(&cards, &content)
+            .map_err(|e| e.to_string())?;
+        updated > 0
+    } else {
+        false
+    };
+
+    Ok(AiAnalysisResult {
+        content,
+        mode,
+        provider: settings.ai_provider,
+        model: settings.ai_model,
+        elapsed_ms,
+        saved_to_shelf,
+    })
+}
+
+#[tauri::command]
+pub async fn build_study_trail(
+    state: State<'_, AppState>,
+    collection: Option<String>,
+    use_ai: bool,
+) -> Result<StudyTrail, String> {
+    let col_trimmed = collection
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let items = state
+        .db
+        .list_shelf(col_trimmed, None, None)
+        .map_err(|e| e.to_string())?;
+    if items.is_empty() {
+        return Err("Nenhum material encontrado nesta coleção para montar a trilha.".into());
+    }
+    let label = col_trimmed.unwrap_or("Estante Completa");
+    let mut study_trail = trail::build_deterministic_trail(&items, label);
+
+    if use_ai {
+        let settings = state
+            .db
+            .get_app_settings(&state.default_export_dir)
+            .map_err(|e| e.to_string())?;
+        if settings.ai_provider == AiProvider::None {
+            study_trail.ai_warning = Some(
+                "Provedor de IA não configurado — exibindo trilha determinística.".to_string(),
+            );
+        } else {
+            let api_key = state
+                .db
+                .resolve_ai_api_key(settings.ai_provider, &settings.ai_base_url)
+                .map_err(|e| e.to_string())?;
+            let prompt = trail::build_trail_ai_prompt(&study_trail);
+            match ai_client::run_completion(
+                &state.ai_client,
+                settings.ai_provider,
+                &settings.ai_base_url,
+                &settings.ai_model,
+                api_key.as_deref(),
+                &prompt,
+            )
+            .await
+            {
+                Ok(guidance) => {
+                    study_trail.ai_guidance = Some(guidance);
+                }
+                Err(err) => {
+                    study_trail.ai_warning = Some(format!(
+                        "Não foi possível enriquecer com IA ({}). Exibindo trilha determinística.",
+                        err
+                    ));
+                }
+            }
+        }
+    }
+
+    Ok(study_trail)
+}
+
+#[tauri::command]
+pub fn export_shelf_markdown(
+    state: State<'_, AppState>,
+    collection: Option<String>,
+) -> Result<ExportMarkdownResult, String> {
+    let col_trimmed = collection
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let items = state
+        .db
+        .list_shelf(col_trimmed, None, None)
+        .map_err(|e| e.to_string())?;
+    if items.is_empty() {
+        return Err("Nenhum material na Estante para exportar.".into());
+    }
+    let settings = state
+        .db
+        .get_app_settings(&state.default_export_dir)
+        .map_err(|e| e.to_string())?;
+    let target_root = PathBuf::from(&settings.export_dir);
+    exporter::export_shelf_to_markdown(&items, &target_root, col_trimmed, settings.export_style)
+}
+
+#[tauri::command]
+pub fn open_export_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: Option<String>,
+) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let settings = state
+        .db
+        .get_app_settings(&state.default_export_dir)
+        .map_err(|e| e.to_string())?;
+    let configured_root = PathBuf::from(&settings.export_dir);
+    let target = validate_export_open_target(&configured_root, path.as_deref())?;
+    let raw_target = target.to_string_lossy().to_string();
+    let display_target = raw_target
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&raw_target)
+        .to_string();
+    app.opener()
+        .open_path(display_target, None::<&str>)
+        .map_err(|e| format!("Não foi possível abrir a pasta de exportação: {}", e))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1357,5 +1650,31 @@ mod tests {
         let after_ok = db.get_watch(&watch.id).unwrap();
         assert!(after_ok.last_error.is_none());
         assert!(after_ok.last_checked_at.is_some());
+    }
+
+    #[test]
+    fn export_open_target_rejects_paths_outside_configured_export_dir() {
+        let base = std::env::temp_dir().join(format!("crivo-open-guard-{}", uuid::Uuid::new_v4()));
+        let child = base.join("Rust-Async");
+        std::fs::create_dir_all(&child).unwrap();
+
+        let ok_root = validate_export_open_target(&base, None).unwrap();
+        assert_eq!(ok_root, std::fs::canonicalize(&base).unwrap());
+
+        let child_str = child.to_string_lossy().to_string();
+        let ok_child = validate_export_open_target(&base, Some(&child_str)).unwrap();
+        assert_eq!(ok_child, std::fs::canonicalize(&child).unwrap());
+
+        let traversal = base.join("..").join("..").join("secret");
+        let traversal_str = traversal.to_string_lossy().to_string();
+        assert!(validate_export_open_target(&base, Some(&traversal_str)).is_err());
+
+        let outside = std::env::temp_dir();
+        let outside_str = outside.to_string_lossy().to_string();
+        assert!(validate_export_open_target(&base, Some(&outside_str)).is_err());
+
+        assert!(validate_export_open_target(&base, Some(r"C:\Windows\System32")).is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

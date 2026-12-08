@@ -33,11 +33,23 @@ pub fn run() {
                 .timeout(Duration::from_secs(12))
                 .build()
                 .expect("failed to build HTTP client");
+            let ai_client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(60))
+                .build()
+                .expect("failed to build AI HTTP client");
+            let default_export_dir = app
+                .path()
+                .document_dir()
+                .or_else(|_| app.path().app_data_dir())
+                .expect("failed to resolve default export dir")
+                .join("Crivo-Notas");
 
             app.manage(AppState {
                 db,
                 client,
+                ai_client,
                 watch_lock: tokio::sync::Mutex::new(()),
+                default_export_dir,
             });
             Ok(())
         })
@@ -53,6 +65,13 @@ pub fn run() {
             commands::delete_shelf_item,
             commands::build_ai_prompt,
             commands::save_ai_verdict,
+            commands::get_app_settings,
+            commands::save_app_settings,
+            commands::test_ai_connection,
+            commands::analyze_with_ai,
+            commands::build_study_trail,
+            commands::export_shelf_markdown,
+            commands::open_export_folder,
             commands::list_watches,
             commands::create_watch,
             commands::update_watch,
