@@ -31,7 +31,11 @@ pub fn run() {
                 .build()
                 .expect("failed to build HTTP client");
 
-            app.manage(AppState { db, client });
+            app.manage(AppState {
+                db,
+                client,
+                watch_lock: tokio::sync::Mutex::new(()),
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -46,6 +50,15 @@ pub fn run() {
             commands::delete_shelf_item,
             commands::build_ai_prompt,
             commands::save_ai_verdict,
+            commands::list_watches,
+            commands::create_watch,
+            commands::update_watch,
+            commands::delete_watch,
+            commands::list_watch_findings,
+            commands::update_finding_status,
+            commands::mark_all_findings_seen,
+            commands::run_watch,
+            commands::run_due_watches,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Crivo");

@@ -6,16 +6,18 @@ use std::time::{Duration, Instant};
 
 use futures::future::join_all;
 use tauri::{AppHandle, Emitter, State};
-use tokio::sync::Semaphore;
+use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 use url::Url;
 
 use crate::ai_bridge;
 use crate::batch::{infer_format_from_url, prepare_batch_urls, BATCH_CONCURRENCY};
 use crate::db::Database;
 use crate::models::{
-    AiPromptBundle, BatchInspectRequest, BatchInspectResponse, CollectionSummary, DifficultyLevel,
-    DiscardedMaterial, InspectedContent, LanguageFilter, MaterialCard, RawCandidate, SearchRequest,
-    SearchResponse, ShelfItem, ShelfStatus, TelemetryEvent, TelemetryStatus,
+    AiPromptBundle, BatchInspectRequest, BatchInspectResponse, CollectionSummary,
+    CreateWatchRequest, DifficultyLevel, DiscardedMaterial, FindingStatus, InspectedContent,
+    LanguageFilter, MaterialCard, RadarWatch, RawCandidate, SearchRequest, SearchResponse,
+    ShelfItem, ShelfStatus, TelemetryEvent, TelemetryStatus, UpdateWatchRequest, WatchFinding,
+    WatchRunResult,
 };
 use crate::query::{build_study_search_query, parse_user_query};
 use crate::scoring::{
@@ -23,25 +25,31 @@ use crate::scoring::{
     ScoreOutcome, SearchScoringContext,
 };
 use crate::sources::{
-    default_adapters, inspect_single_url, now_ms, run_search_pipeline, SearchQuerySet, SourceError,
+    canonical_url, default_adapters, inspect_single_url, now_ms, run_search_pipeline,
+    SearchQuerySet, SourceError,
 };
 use crate::text::{build_concept_groups, expand_bilingual_query};
 
 pub struct AppState {
     pub db: Database,
     pub client: reqwest::Client,
+    pub watch_lock: AsyncMutex<()>,
 }
+
+const MAX_AUTO_DUE_WATCHES: usize = 5;
 
 fn emit_telemetry(app: &AppHandle, event: TelemetryEvent) {
     let _ = app.emit("crivo://telemetry", event);
 }
 
-#[tauri::command]
-pub async fn search_materials(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    request: SearchRequest,
-) -> Result<SearchResponse, String> {
+async fn execute_search_core<E>(
+    client: &reqwest::Client,
+    request: &SearchRequest,
+    emit: E,
+) -> Result<SearchResponse, String>
+where
+    E: Fn(TelemetryEvent) + Send + Sync + Clone + 'static,
+{
     let start = Instant::now();
     let trimmed = request.query.trim();
     if trimmed.is_empty() {
@@ -52,16 +60,13 @@ pub async fn search_materials(
     let effective_level = parsed.effective_level;
     let core = parsed.core_subject.clone();
 
-    emit_telemetry(
-        &app,
-        TelemetryEvent {
-            source_id: "bilingual".into(),
-            status: TelemetryStatus::Scan,
-            message: parsed.summary_tag(),
-            progress: 15,
-            timestamp_ms: now_ms(),
-        },
-    );
+    emit(TelemetryEvent {
+        source_id: "bilingual".into(),
+        status: TelemetryStatus::Scan,
+        message: parsed.summary_tag(),
+        progress: 15,
+        timestamp_ms: now_ms(),
+    });
 
     let mut warnings = Vec::new();
 
@@ -74,43 +79,34 @@ pub async fn search_materials(
 
     let (query_set, concept_groups) = if needs_cross_lang {
         let expanded =
-            expand_bilingual_query(&core, request.must_have.as_deref(), &state.client).await;
+            expand_bilingual_query(&core, request.must_have.as_deref(), client).await;
         if let Some(w) = expanded.fallback_warning {
             if expanded.translated.is_none() && request.language == LanguageFilter::Both {
-                emit_telemetry(
-                    &app,
-                    TelemetryEvent {
-                        source_id: "bilingual".into(),
-                        status: TelemetryStatus::Warn,
-                        message: w.clone(),
-                        progress: 100,
-                        timestamp_ms: now_ms(),
-                    },
-                );
+                emit(TelemetryEvent {
+                    source_id: "bilingual".into(),
+                    status: TelemetryStatus::Warn,
+                    message: w.clone(),
+                    progress: 100,
+                    timestamp_ms: now_ms(),
+                });
                 warnings.push(w);
             } else {
-                emit_telemetry(
-                    &app,
-                    TelemetryEvent {
-                        source_id: "bilingual".into(),
-                        status: TelemetryStatus::Ok,
-                        message: parsed.summary_tag(),
-                        progress: 100,
-                        timestamp_ms: now_ms(),
-                    },
-                );
-            }
-        } else {
-            emit_telemetry(
-                &app,
-                TelemetryEvent {
+                emit(TelemetryEvent {
                     source_id: "bilingual".into(),
                     status: TelemetryStatus::Ok,
                     message: parsed.summary_tag(),
                     progress: 100,
                     timestamp_ms: now_ms(),
-                },
-            );
+                });
+            }
+        } else {
+            emit(TelemetryEvent {
+                source_id: "bilingual".into(),
+                status: TelemetryStatus::Ok,
+                message: parsed.summary_tag(),
+                progress: 100,
+                timestamp_ms: now_ms(),
+            });
         }
 
         let pt_core = expanded.pt_query.clone().unwrap_or_else(|| core.clone());
@@ -150,16 +146,13 @@ pub async fn search_materials(
         )
     } else {
         let groups = build_concept_groups(&core, request.must_have.as_deref(), None);
-        emit_telemetry(
-            &app,
-            TelemetryEvent {
-                source_id: "bilingual".into(),
-                status: TelemetryStatus::Ok,
-                message: parsed.summary_tag(),
-                progress: 100,
-                timestamp_ms: now_ms(),
-            },
-        );
+        emit(TelemetryEvent {
+            source_id: "bilingual".into(),
+            status: TelemetryStatus::Ok,
+            message: parsed.summary_tag(),
+            progress: 100,
+            timestamp_ms: now_ms(),
+        });
         let qs = match request.language {
             LanguageFilter::Both => {
                 let pt_q = build_study_search_query(&core, effective_level, true);
@@ -200,26 +193,23 @@ pub async fn search_materials(
         (qs, groups)
     };
 
-    let adapters = default_adapters(state.client.clone());
-    let app_clone = app.clone();
+    let adapters = default_adapters(client.clone());
+    let emit_pipeline = emit.clone();
     let inspected_pairs = run_search_pipeline(
         &adapters,
         &query_set,
         &request.formats,
-        move |ev| emit_telemetry(&app_clone, ev),
+        move |ev| emit_pipeline(ev),
     )
     .await;
 
-    emit_telemetry(
-        &app,
-        TelemetryEvent {
-            source_id: "crivo-engine".into(),
-            status: TelemetryStatus::Parse,
-            message: format!("pontuando {} materiais inspecionados", inspected_pairs.len()),
-            progress: 90,
-            timestamp_ms: now_ms(),
-        },
-    );
+    emit(TelemetryEvent {
+        source_id: "crivo-engine".into(),
+        status: TelemetryStatus::Parse,
+        message: format!("pontuando {} materiais inspecionados", inspected_pairs.len()),
+        progress: 90,
+        timestamp_ms: now_ms(),
+    });
 
     let mut approved = Vec::new();
     let mut discarded = Vec::new();
@@ -252,21 +242,18 @@ pub async fn search_materials(
     discarded.sort_by(|a, b| b.score.cmp(&a.score));
 
     let elapsed_ms = start.elapsed().as_millis() as u64;
-    emit_telemetry(
-        &app,
-        TelemetryEvent {
-            source_id: "crivo-engine".into(),
-            status: TelemetryStatus::Ok,
-            message: format!(
-                "{} aprovados · {} descartados em {:.1}s",
-                approved.len(),
-                discarded.len(),
-                elapsed_ms as f64 / 1000.0
-            ),
-            progress: 100,
-            timestamp_ms: now_ms(),
-        },
-    );
+    emit(TelemetryEvent {
+        source_id: "crivo-engine".into(),
+        status: TelemetryStatus::Ok,
+        message: format!(
+            "{} aprovados · {} descartados em {:.1}s",
+            approved.len(),
+            discarded.len(),
+            elapsed_ms as f64 / 1000.0
+        ),
+        progress: 100,
+        timestamp_ms: now_ms(),
+    });
 
     let mut display_expanded = vec![parsed.summary_tag()];
     display_expanded.extend(query_set.all);
@@ -279,6 +266,16 @@ pub async fn search_materials(
         warnings,
         elapsed_ms,
     })
+}
+
+#[tauri::command]
+pub async fn search_materials(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: SearchRequest,
+) -> Result<SearchResponse, String> {
+    let app_clone = app.clone();
+    execute_search_core(&state.client, &request, move |ev| emit_telemetry(&app_clone, ev)).await
 }
 
 #[tauri::command]
@@ -715,6 +712,235 @@ pub fn save_batch_to_shelf(
     Ok(items)
 }
 
+async fn run_watch_with_runner<F, Fut>(
+    db: &Database,
+    watch_id: &str,
+    search_fn: F,
+) -> Result<WatchRunResult, String>
+where
+    F: Fn(SearchRequest) -> Fut + Send + Sync,
+    Fut: Future<Output = Result<(SearchResponse, Vec<String>), String>> + Send,
+{
+    let watch = db.get_watch(watch_id).map_err(|e| e.to_string())?;
+    let req = SearchRequest {
+        query: watch.query.clone(),
+        must_have: watch.must_have.clone(),
+        formats: watch.formats.clone(),
+        language: watch.language,
+        level: watch.level,
+    };
+
+    let (response, adapter_errors) = match search_fn(req).await {
+        Ok(pair) => pair,
+        Err(err) => {
+            let _ = db.record_watch_run_error(&watch.id, &err);
+            return Ok(WatchRunResult {
+                watch_id: watch.id,
+                watch_label: watch.label,
+                checked_at: None,
+                new_findings_count: 0,
+                auto_saved_count: 0,
+                total_approved_in_search: 0,
+                error: Some(err),
+            });
+        }
+    };
+
+    // Detect total network/adapter failure: 0 candidates returned AND at least one source warned/failed
+    if response.approved.is_empty() && response.discarded.is_empty() && !adapter_errors.is_empty() {
+        let summary = format!(
+            "Fontes indisponíveis nesta tentativa ({})",
+            adapter_errors.into_iter().take(2).collect::<Vec<_>>().join("; ")
+        );
+        let _ = db.record_watch_run_error(&watch.id, &summary);
+        return Ok(WatchRunResult {
+            watch_id: watch.id,
+            watch_label: watch.label,
+            checked_at: None,
+            new_findings_count: 0,
+            auto_saved_count: 0,
+            total_approved_in_search: 0,
+            error: Some(summary),
+        });
+    }
+
+    let seen_urls = db
+        .list_watch_seen_urls(&watch.id)
+        .map_err(|e| e.to_string())?;
+    let shelf_urls = db
+        .list_canonical_urls()
+        .map_err(|e| e.to_string())?;
+
+    let all_approved_urls: Vec<String> = response
+        .approved
+        .iter()
+        .map(|c| c.url.clone())
+        .collect();
+    let total_approved_in_search = response.approved.len();
+
+    let mut new_cards = Vec::new();
+    let mut batch_seen = HashSet::new();
+    for card in response.approved {
+        if card.score < watch.min_score {
+            continue;
+        }
+        let canon = canonical_url(&card.url);
+        if seen_urls.contains(&canon) || shelf_urls.contains(&canon) || !batch_seen.insert(canon) {
+            continue;
+        }
+        new_cards.push(card);
+    }
+
+    let (new_findings_count, auto_saved_count, checked_at) = db
+        .record_watch_run_success(
+            &watch.id,
+            &all_approved_urls,
+            &new_cards,
+            watch.auto_save_collection.as_deref(),
+        )
+        .map_err(|e| e.to_string())?;
+
+    Ok(WatchRunResult {
+        watch_id: watch.id,
+        watch_label: watch.label,
+        checked_at: Some(checked_at),
+        new_findings_count,
+        auto_saved_count,
+        total_approved_in_search,
+        error: None,
+    })
+}
+
+async fn run_watch_silent(
+    db: &Database,
+    client: &reqwest::Client,
+    watch_id: &str,
+) -> Result<WatchRunResult, String> {
+    let client = client.clone();
+    run_watch_with_runner(db, watch_id, move |req| {
+        let client = client.clone();
+        async move {
+            let adapter_errors = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+            let errors_c = adapter_errors.clone();
+            let res = execute_search_core(&client, &req, move |ev| {
+                if ev.status == TelemetryStatus::Warn
+                    && ev.source_id != "bilingual"
+                    && ev.source_id != "crivo-engine"
+                {
+                    if let Ok(mut list) = errors_c.lock() {
+                        list.push(format!("{}: {}", ev.source_id, ev.message));
+                    }
+                }
+            })
+            .await?;
+            let collected = adapter_errors
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            Ok((res, collected))
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn list_watches(state: State<'_, AppState>) -> Result<Vec<RadarWatch>, String> {
+    state.db.list_watches().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn create_watch(
+    state: State<'_, AppState>,
+    request: CreateWatchRequest,
+) -> Result<RadarWatch, String> {
+    if request.query.trim().is_empty() {
+        return Err("Informe um tema antes de criar o vigia.".into());
+    }
+    state.db.create_watch(&request).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn update_watch(
+    state: State<'_, AppState>,
+    id: String,
+    request: UpdateWatchRequest,
+) -> Result<RadarWatch, String> {
+    state
+        .db
+        .update_watch(&id, &request)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn delete_watch(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.db.delete_watch(&id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_watch_findings(
+    state: State<'_, AppState>,
+    watch_id: Option<String>,
+    include_dismissed: bool,
+) -> Result<Vec<WatchFinding>, String> {
+    state
+        .db
+        .list_watch_findings(watch_id.as_deref(), include_dismissed)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn update_finding_status(
+    state: State<'_, AppState>,
+    id: String,
+    status: FindingStatus,
+) -> Result<WatchFinding, String> {
+    state
+        .db
+        .update_finding_status(&id, status)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn mark_all_findings_seen(
+    state: State<'_, AppState>,
+    watch_id: Option<String>,
+) -> Result<usize, String> {
+    state
+        .db
+        .mark_all_findings_seen(watch_id.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn run_watch(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<WatchRunResult, String> {
+    let _guard = state.watch_lock.lock().await;
+    run_watch_silent(&state.db, &state.client, &id).await
+}
+
+#[tauri::command]
+pub async fn run_due_watches(
+    state: State<'_, AppState>,
+    force_all: bool,
+) -> Result<Vec<WatchRunResult>, String> {
+    let _guard = state.watch_lock.lock().await;
+    let max_due = if force_all { 50 } else { MAX_AUTO_DUE_WATCHES };
+    let due = state
+        .db
+        .list_due_watches(force_all, max_due)
+        .map_err(|e| e.to_string())?;
+
+    let mut results = Vec::with_capacity(due.len());
+    for watch in due {
+        if let Ok(res) = run_watch_silent(&state.db, &state.client, &watch.id).await {
+            results.push(res);
+        }
+    }
+    Ok(results)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -971,5 +1197,165 @@ mod tests {
         let prep = prepare_batch_urls("texto solto sem nenhum link valido", &HashSet::new(), true);
         assert_eq!(prep.total_extracted, 0);
         assert!(prep.urls_to_inspect.is_empty());
+    }
+
+    fn test_material_card(id: &str, url: &str, title: &str, score: u8) -> MaterialCard {
+        use crate::models::{MaterialFormat, ScoreBreakdown};
+        MaterialCard {
+            id: id.into(),
+            url: url.into(),
+            title: title.into(),
+            format: MaterialFormat::Guide,
+            language: "EN".into(),
+            source_label: "Docs".into(),
+            author_or_channel: Some("Official".into()),
+            published_year: Some(2026),
+            estimated_label: "12 min".into(),
+            is_free: true,
+            score,
+            breakdown: ScoreBreakdown {
+                coverage: Some(88),
+                density: 84,
+                trust: 86,
+                study_fit: 85,
+                queryless_mode: false,
+            },
+            delivers: vec!["Fundamentos".into()],
+            warnings: vec![],
+            why_passed: vec!["Boa fonte".into()],
+            excerpts: vec![],
+            extracted_text_preview: "Preview".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn watch_runner_filters_by_min_score_dedups_seen_and_shelf_and_auto_saves() {
+        let db = Database::open_in_memory().unwrap();
+        let on_shelf = test_material_card("s1", "https://example.com/on-shelf/", "On Shelf", 92);
+        db.save_material(&on_shelf, "Rust").unwrap();
+
+        let watch = db
+            .create_watch(&CreateWatchRequest {
+                label: Some("Rust Async".into()),
+                query: "rust async".into(),
+                must_have: None,
+                formats: vec![],
+                language: LanguageFilter::Both,
+                level: DifficultyLevel::Any,
+                min_score: 75,
+                interval_hours: 24,
+                auto_save_collection: Some("Novidades".into()),
+                seed_urls: vec!["https://example.com/already-seen".into()],
+                mark_checked_now: false,
+            })
+            .unwrap();
+
+        let res = run_watch_with_runner(&db, &watch.id, |_req| async {
+            Ok((
+                SearchResponse {
+                    query: "rust async".into(),
+                    expanded_queries: vec![],
+                    approved: vec![
+                        test_material_card("a1", "https://example.com/already-seen/", "Seen", 90),
+                        test_material_card("a2", "https://example.com/on-shelf#ch2", "Shelf Dup", 91),
+                        test_material_card("a3", "https://example.com/low-score", "Low", 68),
+                        test_material_card("a4", "https://example.com/brand-new", "Brand New", 88),
+                    ],
+                    discarded: vec![],
+                    warnings: vec![],
+                    elapsed_ms: 500,
+                },
+                vec![],
+            ))
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(res.new_findings_count, 1);
+        assert_eq!(res.auto_saved_count, 1);
+        assert_eq!(res.total_approved_in_search, 4);
+        assert!(res.error.is_none());
+        assert!(res.checked_at.is_some());
+
+        let updated = db.get_watch(&watch.id).unwrap();
+        assert!(updated.last_error.is_none());
+        assert!(updated.last_checked_at.is_some());
+        assert_eq!(updated.new_findings_count, 1);
+
+        let shelf = db.list_shelf(None, None, None).unwrap();
+        assert_eq!(
+            shelf.iter().find(|i| i.url.contains("/on-shelf")).unwrap().collection,
+            "Rust"
+        );
+        assert_eq!(
+            shelf.iter().find(|i| i.url.contains("/brand-new")).unwrap().collection,
+            "Novidades"
+        );
+    }
+
+    #[tokio::test]
+    async fn watch_runner_records_error_without_advancing_last_checked_at_on_total_failure() {
+        let db = Database::open_in_memory().unwrap();
+        let watch = db
+            .create_watch(&CreateWatchRequest {
+                label: None,
+                query: "llm agents".into(),
+                must_have: None,
+                formats: vec![],
+                language: LanguageFilter::Both,
+                level: DifficultyLevel::Any,
+                min_score: 75,
+                interval_hours: 24,
+                auto_save_collection: None,
+                seed_urls: vec![],
+                mark_checked_now: false,
+            })
+            .unwrap();
+
+        // Simulate all adapters failing / timing out
+        let failed = run_watch_with_runner(&db, &watch.id, |_req| async {
+            Ok((
+                SearchResponse {
+                    query: "llm agents".into(),
+                    expanded_queries: vec![],
+                    approved: vec![],
+                    discarded: vec![],
+                    warnings: vec![],
+                    elapsed_ms: 100,
+                },
+                vec!["youtube: timeout".into(), "web: HTTP 503".into()],
+            ))
+        })
+        .await
+        .unwrap();
+
+        assert!(failed.error.is_some());
+        assert!(failed.checked_at.is_none());
+        let after_fail = db.get_watch(&watch.id).unwrap();
+        assert!(after_fail.last_error.is_some());
+        assert!(after_fail.last_checked_at.is_none());
+
+        // Subsequent successful run clears last_error and advances last_checked_at
+        let recovered = run_watch_with_runner(&db, &watch.id, |_req| async {
+            Ok((
+                SearchResponse {
+                    query: "llm agents".into(),
+                    expanded_queries: vec![],
+                    approved: vec![test_material_card("ok1", "https://example.com/agent", "Agent Guide", 85)],
+                    discarded: vec![],
+                    warnings: vec![],
+                    elapsed_ms: 200,
+                },
+                vec![],
+            ))
+        })
+        .await
+        .unwrap();
+
+        assert!(recovered.error.is_none());
+        assert!(recovered.checked_at.is_some());
+        let after_ok = db.get_watch(&watch.id).unwrap();
+        assert!(after_ok.last_error.is_none());
+        assert!(after_ok.last_checked_at.is_some());
     }
 }
