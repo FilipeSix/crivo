@@ -1,13 +1,16 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { RadarView } from "../components/RadarView";
 import { Sidebar } from "../components/Sidebar";
+import { VigiasView } from "../components/VigiasView";
+import { canonicalizeUrl } from "../lib/batchUrls";
 import type {
   MaterialCard,
   RadarWatch,
   SearchRequest,
   SearchResponse,
+  WatchFinding,
 } from "../types/crivo";
 
 function makeCard(id: string, url: string, title: string, score: number): MaterialCard {
@@ -225,5 +228,158 @@ describe("Sidebar Vigias tab & RadarView Vigiar tema", () => {
     expect(
       screen.queryByRole("button", { name: /vigiar tema/i })
     ).not.toBeInTheDocument();
+  });
+});
+
+function makeFinding(
+  id: string,
+  watchId: string,
+  watchLabel: string,
+  card: MaterialCard,
+  autoSavedCollection: string | null = null
+): WatchFinding {
+  return {
+    id,
+    watchId,
+    watchLabel,
+    url: card.url,
+    status: "new",
+    foundAt: "2026-12-08T10:30:00Z",
+    card,
+    autoSavedCollection,
+  };
+}
+
+describe("VigiasView watch manager & Master-Detail inbox", () => {
+  it("renders empty state and creates a new watch via + Novo vigia form", async () => {
+    const user = userEvent.setup();
+    const onCreateWatch = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <VigiasView
+        watches={[]}
+        findings={[]}
+        collections={["Rust", "IA"]}
+        savedUrls={new Set()}
+        scanning={false}
+        runningWatchId={null}
+        onCreateWatch={onCreateWatch}
+        onUpdateWatch={vi.fn()}
+        onDeleteWatch={vi.fn()}
+        onRunWatch={vi.fn()}
+        onRunAllWatches={vi.fn()}
+        onSaveFindingToShelf={vi.fn()}
+        onDismissFinding={vi.fn()}
+        onMarkAllSeen={vi.fn()}
+        onOpenFindingDetail={vi.fn()}
+        onOpenExternal={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText(/nenhum vigia ativo ainda/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /novo vigia/i }));
+    await user.type(
+      screen.getByPlaceholderText(/ex: rust async tokio/i),
+      "llm agents"
+    );
+    await user.click(screen.getByRole("button", { name: "85" }));
+    await user.click(screen.getByRole("button", { name: /semanal/i }));
+    await user.click(screen.getByRole("button", { name: /criar vigia/i }));
+
+    expect(onCreateWatch).toHaveBeenCalledWith({
+      label: null,
+      query: "llm agents",
+      mustHave: null,
+      formats: [],
+      language: "both",
+      level: "any",
+      minScore: 85,
+      intervalHours: 168,
+      autoSaveCollection: null,
+      seedUrls: [],
+      markCheckedNow: false,
+    });
+  });
+
+  it("filters findings by watch, edits watch settings, saves to shelf, dismisses, and marks all seen", async () => {
+    const user = userEvent.setup();
+    const onUpdateWatch = vi.fn().mockResolvedValue(undefined);
+    const onSaveFindingToShelf = vi.fn().mockResolvedValue(undefined);
+    const onDismissFinding = vi.fn().mockResolvedValue(undefined);
+    const onMarkAllSeen = vi.fn().mockResolvedValue(undefined);
+
+    const w1 = makeWatch({
+      id: "w-1",
+      label: "Rust Async",
+      query: "rust async",
+      newFindingsCount: 1,
+    });
+    const w2 = makeWatch({
+      id: "w-2",
+      label: "LLM Agents",
+      query: "llm agents",
+      newFindingsCount: 1,
+    });
+    const c1 = makeCard("c1", "https://tokio.rs/new", "Tokio Deep Dive", 91);
+    const c2 = makeCard("c2", "https://agents.dev/guide", "Agent Patterns", 87);
+    const f1 = makeFinding("f-1", "w-1", "Rust Async", c1, null);
+    const f2 = makeFinding("f-2", "w-2", "LLM Agents", c2, "IA");
+
+    render(
+      <VigiasView
+        watches={[w1, w2]}
+        findings={[f1, f2]}
+        collections={["Rust", "IA"]}
+        savedUrls={new Set([canonicalizeUrl(c2.url)])}
+        scanning={false}
+        runningWatchId={null}
+        onCreateWatch={vi.fn()}
+        onUpdateWatch={onUpdateWatch}
+        onDeleteWatch={vi.fn()}
+        onRunWatch={vi.fn()}
+        onRunAllWatches={vi.fn()}
+        onSaveFindingToShelf={onSaveFindingToShelf}
+        onDismissFinding={onDismissFinding}
+        onMarkAllSeen={onMarkAllSeen}
+        onOpenFindingDetail={vi.fn()}
+        onOpenExternal={vi.fn()}
+      />
+    );
+
+    const listbox = screen.getByRole("listbox", { name: /novidades dos vigias/i });
+    expect(within(listbox).getByText("Tokio Deep Dive")).toBeInTheDocument();
+    expect(within(listbox).getByText("Agent Patterns")).toBeInTheDocument();
+
+    // Filter by w1 ("Rust Async")
+    await user.click(screen.getByRole("button", { name: /rust async/i }));
+    expect(within(listbox).getByText("Tokio Deep Dive")).toBeInTheDocument();
+    expect(within(listbox).queryByText("Agent Patterns")).not.toBeInTheDocument();
+
+    // Edit w1 settings (minScore -> 85)
+    await user.click(screen.getByRole("button", { name: /^editar$/i }));
+    const editForm = screen.getByRole("form", { name: /editar vigia/i });
+    await user.click(within(editForm).getByRole("button", { name: "85" }));
+    await user.click(within(editForm).getByRole("button", { name: /salvar alterações/i }));
+    expect(onUpdateWatch).toHaveBeenCalledWith(
+      "w-1",
+      expect.objectContaining({ minScore: 85 })
+    );
+
+    // Save f1 to Estante from detail pane
+    await user.click(
+      screen.getByRole("button", { name: /salvar na estante/i })
+    );
+    expect(onSaveFindingToShelf).toHaveBeenCalledWith(f1, "Gerais");
+
+    // Dismiss f1
+    await user.click(screen.getByRole("button", { name: /^dispensar$/i }));
+    expect(onDismissFinding).toHaveBeenCalledWith("f-1");
+
+    // Mark all seen for active watch w-1
+    await user.click(
+      screen.getByRole("button", { name: /marcar todos como vistos/i })
+    );
+    expect(onMarkAllSeen).toHaveBeenCalledWith("w-1");
   });
 });
