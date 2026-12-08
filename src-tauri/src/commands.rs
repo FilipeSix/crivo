@@ -1225,10 +1225,13 @@ pub fn open_export_folder(
     let configured_root = PathBuf::from(&settings.export_dir);
     let target = validate_export_open_target(&configured_root, path.as_deref())?;
     let raw_target = target.to_string_lossy().to_string();
-    let display_target = raw_target
-        .strip_prefix(r"\\?\")
-        .unwrap_or(&raw_target)
-        .to_string();
+    let display_target = if let Some(unc) = raw_target.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{}", unc)
+    } else if let Some(local) = raw_target.strip_prefix(r"\\?\") {
+        local.to_string()
+    } else {
+        raw_target
+    };
     app.opener()
         .open_path(display_target, None::<&str>)
         .map_err(|e| format!("Não foi possível abrir a pasta de exportação: {}", e))

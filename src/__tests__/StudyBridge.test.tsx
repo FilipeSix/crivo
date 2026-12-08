@@ -189,6 +189,54 @@ describe("SettingsModal", () => {
       );
     });
   });
+
+  it("restores inactive provider key metadata on switch and warns when URL origin changes", async () => {
+    const user = userEvent.setup();
+
+    render(
+      <SettingsModal
+        open={true}
+        settings={{
+          ...BASE_SETTINGS,
+          aiProvider: "ollama",
+          aiBaseUrl: "http://localhost:11434",
+          aiModel: "llama3.2",
+          providers: {
+            ollama: {
+              baseUrl: "http://localhost:11434",
+              model: "llama3.2",
+              hasApiKey: false,
+              apiKeyMask: null,
+              keyOrigin: null,
+            },
+            gemini: {
+              baseUrl: "https://generativelanguage.googleapis.com",
+              model: "gemini-2.5-pro",
+              hasApiKey: true,
+              apiKeyMask: "AIza...7777",
+              keyOrigin: "https://generativelanguage.googleapis.com:443",
+            },
+          },
+        }}
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+        onTestConnection={vi.fn()}
+      />
+    );
+
+    await user.click(screen.getByRole("button", { name: /gemini/i }));
+    expect(screen.getByText(/AIza\.\.\.7777/)).toBeInTheDocument();
+    expect(
+      (screen.getByLabelText(/modelo/i) as HTMLInputElement).value
+    ).toBe("gemini-2.5-pro");
+
+    // Changing URL origin hides saved badge and warns user
+    const urlInput = screen.getByLabelText(/url base/i);
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://proxy.example.org");
+    expect(screen.queryByText(/AIza\.\.\.7777/)).not.toBeInTheDocument();
+    expect(screen.getByText(/origem alterada/i)).toBeInTheDocument();
+  });
 });
 
 function makeCard(id: string, title: string, score = 88): MaterialCard {
@@ -353,31 +401,119 @@ describe("DetailDrawer direct AI & analysis modes", () => {
       await screen.findByText(/ainda não está na estante/i)
     ).toBeInTheDocument();
   });
+
+  it("cancels stale in-flight Analisar agora result if user switches cards", async () => {
+    const user = userEvent.setup();
+    const cardA = makeCard("card-a", "Card A", 90);
+    const cardB = makeCard("card-b", "Card B", 88);
+    let resolveAi!: (val: {
+      content: string;
+      mode: "verdict";
+      provider: "ollama";
+      model: "llama3.2";
+      elapsedMs: number;
+      savedToShelf: boolean;
+    }) => void;
+    const onAnalyzeWithAi = vi.fn(
+      () =>
+        new Promise<{
+          content: string;
+          mode: "verdict";
+          provider: "ollama";
+          model: "llama3.2";
+          elapsedMs: number;
+          savedToShelf: boolean;
+        }>((res) => {
+          resolveAi = res;
+        })
+    );
+
+    const { rerender } = render(
+      <DetailDrawer
+        card={cardA}
+        shelfItem={null}
+        collections={["Gerais"]}
+        goal="estudar A"
+        aiProvider="ollama"
+        onAnalyzeWithAi={onAnalyzeWithAi}
+        onClose={vi.fn()}
+        onOpenExternal={vi.fn()}
+        onSaveToShelf={vi.fn()}
+        onUpdateShelfItem={vi.fn()}
+        onDeleteShelfItem={vi.fn()}
+        onCopyAiPrompt={vi.fn()}
+        onSaveVerdict={vi.fn()}
+      />
+    );
+
+    await user.click(screen.getByRole("button", { name: /analisar agora/i }));
+    expect(screen.getByRole("button", { name: /analisando/i })).toBeDisabled();
+
+    // Switch to Card B while Card A's AI call is still in-flight
+    rerender(
+      <DetailDrawer
+        card={cardB}
+        shelfItem={null}
+        collections={["Gerais"]}
+        goal="estudar B"
+        aiProvider="ollama"
+        onAnalyzeWithAi={onAnalyzeWithAi}
+        onClose={vi.fn()}
+        onOpenExternal={vi.fn()}
+        onSaveToShelf={vi.fn()}
+        onUpdateShelfItem={vi.fn()}
+        onDeleteShelfItem={vi.fn()}
+        onCopyAiPrompt={vi.fn()}
+        onSaveVerdict={vi.fn()}
+      />
+    );
+
+    // Button is immediately ready on Card B
+    expect(screen.getByRole("button", { name: /analisar agora/i })).toBeEnabled();
+
+    // Resolve Card A's request — must NOT overwrite Card B's textarea
+    resolveAi({
+      content: "Veredito antigo do Card A",
+      mode: "verdict",
+      provider: "ollama",
+      model: "llama3.2",
+      elapsedMs: 250,
+      savedToShelf: false,
+    });
+    await waitFor(() => {
+      const textarea = screen.getByPlaceholderText(
+        /cole aqui o veredito/i
+      ) as HTMLTextAreaElement;
+      expect(textarea.value).toBe("");
+    });
+  });
 });
 
 describe("EstanteView study trail & Markdown export", () => {
-  it("renders Montar trilha & Exportar Markdown, shows 3-stage trail + aiWarning, and export banner with Abrir pasta", async () => {
+  it("renders Montar trilha & Exportar Markdown, shows 3-stage trail + aiWarning, clears on collection switch, and dismisses export banner", async () => {
     const user = userEvent.setup();
     const item1 = makeShelfItem("s1", "Rust Basics Guide", "Rust");
     const item2 = makeShelfItem("s2", "Async Tokio Deep Dive", "Rust");
     const onBuildStudyTrail = vi.fn();
+    const onClearStudyTrail = vi.fn();
     const onExportMarkdown = vi.fn();
+    const onClearExportResult = vi.fn();
     const onOpenExportFolder = vi.fn();
     const onOpenItem = vi.fn();
 
     const trail: StudyTrail = {
-      collectionLabel: "Rust",
+      collection: "Rust",
       totalItems: 2,
+      completedItems: 0,
       totalEstimatedMinutes: 55,
       steps: [
         {
           order: 1,
           stage: "fundamentals",
+          stageLabel: "Fundamentos",
           shelfItemId: item1.id,
           title: item1.card.title,
-          url: item1.url,
           format: "guide",
-          language: "EN",
           estimatedLabel: "15 min",
           estimatedMinutes: 15,
           status: "toStudy",
@@ -387,11 +523,10 @@ describe("EstanteView study trail & Markdown export", () => {
         {
           order: 2,
           stage: "deepening",
+          stageLabel: "Aprofundamento",
           shelfItemId: item2.id,
           title: item2.card.title,
-          url: item2.url,
           format: "course",
-          language: "EN",
           estimatedLabel: "40 min",
           estimatedMinutes: 40,
           status: "toStudy",
@@ -404,9 +539,10 @@ describe("EstanteView study trail & Markdown export", () => {
     };
 
     const exportResult: ExportMarkdownResult = {
-      outputDir: "C:\\Users\\Filipe\\Documents\\Crivo-Notas\\Rust",
+      exportPath: "C:\\Users\\Filipe\\Documents\\Crivo-Notas\\Rust",
+      indexFile: "C:\\Users\\Filipe\\Documents\\Crivo-Notas\\Rust\\_Índice.md",
       filesWritten: 3,
-      indexPath: "C:\\Users\\Filipe\\Documents\\Crivo-Notas\\Rust\\_Índice.md",
+      collectionsExported: 1,
       style: "obsidian",
     };
 
@@ -418,8 +554,9 @@ describe("EstanteView study trail & Markdown export", () => {
         studyTrail={trail}
         exportResult={exportResult}
         onBuildStudyTrail={onBuildStudyTrail}
-        onClearStudyTrail={vi.fn()}
+        onClearStudyTrail={onClearStudyTrail}
         onExportMarkdown={onExportMarkdown}
+        onClearExportResult={onClearExportResult}
         onOpenExportFolder={onOpenExportFolder}
         onOpenItem={onOpenItem}
         onStatusChange={vi.fn()}
@@ -431,6 +568,7 @@ describe("EstanteView study trail & Markdown export", () => {
     expect(onBuildStudyTrail).toHaveBeenCalledWith(null, false);
 
     // 3-stage trail panel content + AI enrichment trigger + warning
+    expect(screen.getByText(/trilha de estudo · rust/i)).toBeInTheDocument();
     expect(screen.getByText(/1 · fundamentos/i)).toBeInTheDocument();
     expect(screen.getByText(/2 · aprofundamento/i)).toBeInTheDocument();
     expect(
@@ -447,15 +585,26 @@ describe("EstanteView study trail & Markdown export", () => {
     );
     expect(onOpenItem).toHaveBeenCalledWith(item1);
 
-    // Export Markdown & Abrir pasta
+    // Export Markdown, Abrir pasta, and dismiss banner
     await user.click(
       screen.getByRole("button", { name: /exportar markdown/i })
     );
     expect(onExportMarkdown).toHaveBeenCalledWith(null);
 
     expect(screen.getByText(/3 arquivos exportados/i)).toBeInTheDocument();
+    expect(screen.getByText(/\(Obsidian\)/i)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /abrir pasta/i }));
-    expect(onOpenExportFolder).toHaveBeenCalledWith(exportResult.outputDir);
+    expect(onOpenExportFolder).toHaveBeenCalledWith(exportResult.exportPath);
+
+    await user.click(
+      screen.getByRole("button", { name: /fechar aviso de exportação/i })
+    );
+    expect(onClearExportResult).toHaveBeenCalledTimes(1);
+
+    // Switching collection clears stale trail & export result
+    await user.click(screen.getByRole("button", { name: /#rust/i }));
+    expect(onClearStudyTrail).toHaveBeenCalledTimes(1);
+    expect(onClearExportResult).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -505,9 +654,10 @@ describe("App Phase 3 Study Bridge integration", () => {
           });
         case "export_shelf_markdown":
           return Promise.resolve({
-            outputDir: "C:\\Users\\Filipe\\Documents\\Crivo-Notas",
+            exportPath: "C:\\Users\\Filipe\\Documents\\Crivo-Notas",
+            indexFile: "C:\\Users\\Filipe\\Documents\\Crivo-Notas\\_Índice Estante.md",
             filesWritten: 2,
-            indexPath: "C:\\Users\\Filipe\\Documents\\Crivo-Notas\\_Índice.md",
+            collectionsExported: 1,
             style: "obsidian",
           });
         case "open_export_folder":

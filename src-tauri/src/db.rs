@@ -10,8 +10,8 @@ use uuid::Uuid;
 
 use crate::models::{
     AiProvider, AppSettingsView, CollectionSummary, CreateWatchRequest, DifficultyLevel,
-    ExportStyle, FindingStatus, LanguageFilter, MaterialCard, MaterialFormat, RadarWatch,
-    SaveAppSettingsRequest, ShelfItem, ShelfStatus, UpdateWatchRequest, WatchFinding,
+    ExportStyle, FindingStatus, LanguageFilter, MaterialCard, MaterialFormat, ProviderConfigView,
+    RadarWatch, SaveAppSettingsRequest, ShelfItem, ShelfStatus, UpdateWatchRequest, WatchFinding,
 };
 use crate::sources::canonical_url;
 
@@ -992,6 +992,49 @@ impl Database {
         Some(format!("{}...{}", prefix, suffix))
     }
 
+    fn build_provider_config_locked(
+        conn: &Connection,
+        provider: AiProvider,
+    ) -> Result<ProviderConfigView, DbError> {
+        let (base_url, model) =
+            if let Some((url_slot, model_slot)) = Self::provider_url_model_slots(provider) {
+                let url = Self::get_setting_locked(conn, url_slot)?
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| provider.default_base_url().to_string());
+                let mdl = Self::get_setting_locked(conn, model_slot)?
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| provider.default_model().to_string());
+                (url, mdl)
+            } else {
+                (String::new(), String::new())
+            };
+
+        let (saved_key, key_origin) =
+            if let Some((key_slot, origin_slot)) = Self::provider_key_slot(provider) {
+                let key =
+                    Self::get_setting_locked(conn, key_slot)?.filter(|s| !s.trim().is_empty());
+                let origin = if key.is_some() {
+                    Self::get_setting_locked(conn, origin_slot)?.filter(|s| !s.trim().is_empty())
+                } else {
+                    None
+                };
+                (key, origin)
+            } else {
+                (None, None)
+            };
+
+        let has_api_key = saved_key.is_some();
+        let api_key_mask = saved_key.as_deref().and_then(Self::mask_api_key);
+
+        Ok(ProviderConfigView {
+            base_url,
+            model,
+            has_api_key,
+            api_key_mask,
+            key_origin,
+        })
+    }
+
     fn build_settings_view_locked(
         conn: &Connection,
         default_export_dir: &Path,
@@ -1000,27 +1043,22 @@ impl Database {
             .map(|s| AiProvider::from_db(&s))
             .unwrap_or(AiProvider::None);
 
-        let (ai_base_url, ai_model) = if let Some((url_slot, model_slot)) =
-            Self::provider_url_model_slots(provider)
-        {
-            let url = Self::get_setting_locked(conn, url_slot)?
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| provider.default_base_url().to_string());
-            let model = Self::get_setting_locked(conn, model_slot)?
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| provider.default_model().to_string());
-            (url, model)
-        } else {
-            (String::new(), String::new())
-        };
+        let mut providers = std::collections::BTreeMap::new();
+        for p in [
+            AiProvider::Ollama,
+            AiProvider::Gemini,
+            AiProvider::OpenaiCompatible,
+        ] {
+            let key_name = match p {
+                AiProvider::Ollama => "ollama",
+                AiProvider::Gemini => "gemini",
+                AiProvider::OpenaiCompatible => "openaiCompatible",
+                AiProvider::None => "none",
+            };
+            providers.insert(key_name.to_string(), Self::build_provider_config_locked(conn, p)?);
+        }
 
-        let saved_key = if let Some((key_slot, _)) = Self::provider_key_slot(provider) {
-            Self::get_setting_locked(conn, key_slot)?.filter(|s| !s.trim().is_empty())
-        } else {
-            None
-        };
-        let has_api_key = saved_key.is_some();
-        let api_key_mask = saved_key.as_deref().and_then(Self::mask_api_key);
+        let active_cfg = Self::build_provider_config_locked(conn, provider)?;
 
         let export_dir = Self::get_setting_locked(conn, "export_dir")?
             .filter(|s| !s.trim().is_empty())
@@ -1032,12 +1070,13 @@ impl Database {
 
         Ok(AppSettingsView {
             ai_provider: provider,
-            ai_base_url,
-            ai_model,
-            has_api_key,
-            api_key_mask,
+            ai_base_url: active_cfg.base_url,
+            ai_model: active_cfg.model,
+            has_api_key: active_cfg.has_api_key,
+            api_key_mask: active_cfg.api_key_mask,
             export_dir,
             export_style,
+            providers,
         })
     }
 
@@ -1540,20 +1579,27 @@ mod tests {
             .unwrap()
             .is_none());
 
-        // Switching to Ollama and back to Gemini preserves Gemini key
-        db.save_app_settings(
-            &SaveAppSettingsRequest {
-                ai_provider: AiProvider::Ollama,
-                ai_base_url: "http://localhost:11434".into(),
-                ai_model: "llama3.2".into(),
-                ai_api_key: None,
-                clear_api_key: false,
-                export_dir: "C:\\MyVault\\Crivo".into(),
-                export_style: ExportStyle::Markdown,
-            },
-            default_dir,
-        )
-        .unwrap();
+        // Switching to Ollama and back to Gemini preserves Gemini key and exposes inactive metadata
+        let ollama_view = db
+            .save_app_settings(
+                &SaveAppSettingsRequest {
+                    ai_provider: AiProvider::Ollama,
+                    ai_base_url: "http://localhost:11434".into(),
+                    ai_model: "llama3.2".into(),
+                    ai_api_key: None,
+                    clear_api_key: false,
+                    export_dir: "C:\\MyVault\\Crivo".into(),
+                    export_style: ExportStyle::Markdown,
+                },
+                default_dir,
+            )
+            .unwrap();
+        let gemini_meta = ollama_view.providers.get("gemini").unwrap();
+        assert!(gemini_meta.has_api_key);
+        assert_eq!(
+            gemini_meta.key_origin.as_deref(),
+            Some("https://generativelanguage.googleapis.com:443")
+        );
 
         let back = db
             .save_app_settings(

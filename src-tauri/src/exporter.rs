@@ -1,10 +1,38 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 
 use crate::models::{ExportMarkdownResult, ExportStyle, ShelfItem, ShelfStatus};
 use crate::sources::canonical_url;
 use crate::text::fold_accents;
+
+fn is_windows_reserved_name(segment: &str) -> bool {
+    matches!(
+        segment,
+        "con"
+            | "prn"
+            | "aux"
+            | "nul"
+            | "com1"
+            | "com2"
+            | "com3"
+            | "com4"
+            | "com5"
+            | "com6"
+            | "com7"
+            | "com8"
+            | "com9"
+            | "lpt1"
+            | "lpt2"
+            | "lpt3"
+            | "lpt4"
+            | "lpt5"
+            | "lpt6"
+            | "lpt7"
+            | "lpt8"
+            | "lpt9"
+    )
+}
 
 pub fn sanitize_path_segment(raw: &str, fallback: &str, max_len: usize) -> String {
     let folded = fold_accents(raw);
@@ -27,9 +55,52 @@ pub fn sanitize_path_segment(raw: &str, fallback: &str, max_len: usize) -> Strin
     let trimmed = slug.trim_matches('-').to_string();
     if trimmed.is_empty() {
         fallback.to_string()
+    } else if is_windows_reserved_name(&trimmed) {
+        format!("dir-{}", trimmed)
     } else {
         trimmed
     }
+}
+
+fn sanitize_markdown_label(raw: &str, obsidian: bool) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut last_space = false;
+    for ch in raw.chars() {
+        match ch {
+            '\r' | '\n' | '\t' => {
+                if !last_space && !out.is_empty() {
+                    out.push(' ');
+                    last_space = true;
+                }
+            }
+            '[' => {
+                out.push('(');
+                last_space = false;
+            }
+            ']' => {
+                out.push(')');
+                last_space = false;
+            }
+            '|' if obsidian => {
+                out.push('-');
+                last_space = false;
+            }
+            other => {
+                out.push(other);
+                last_space = other == ' ';
+            }
+        }
+    }
+    out.trim().to_string()
+}
+
+fn stable_text_hash6(text: &str) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in text.as_bytes() {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{:06x}", hash & 0xff_ffff)
 }
 
 pub fn escape_yaml_string(raw: &str) -> String {
@@ -209,8 +280,12 @@ fn write_collection_folder(
         files_written += 1;
 
         let link = match style {
-            ExportStyle::Obsidian => format!("[[{}|{}]]", stem, item.card.title.replace('|', "-")),
-            ExportStyle::Markdown => format!("[{}](./{}.md)", item.card.title, stem),
+            ExportStyle::Obsidian => {
+                format!("[[{}|{}]]", stem, sanitize_markdown_label(&item.card.title, true))
+            }
+            ExportStyle::Markdown => {
+                format!("[{}](./{}.md)", sanitize_markdown_label(&item.card.title, false), stem)
+            }
         };
         index.push_str(&format!(
             "- [{}] {} · `{}/100` · {}\n",
@@ -260,6 +335,7 @@ pub fn export_shelf_to_markdown(
             index_file,
             files_written,
             collections_exported: 1,
+            style,
         });
     }
 
@@ -272,6 +348,7 @@ pub fn export_shelf_to_markdown(
     }
 
     let mut total_files = 0usize;
+    let mut used_slugs: HashSet<String> = HashSet::new();
     let mut root_index = format!(
         "---\ntitle: \"Índice da Estante — Crivo\"\ntags: [crivo, estante]\n---\n\n# Estante Crivo\n\nTotal: **{}** materiais em **{}** coleções.\n\n## Coleções\n\n",
         items.len(),
@@ -279,7 +356,14 @@ pub fn export_shelf_to_markdown(
     );
 
     for (col_name, col_items) in &by_collection {
-        let col_slug = sanitize_path_segment(col_name, "colecao", 48);
+        let base_slug = sanitize_path_segment(col_name, "colecao", 48);
+        let col_slug = if used_slugs.insert(base_slug.clone()) {
+            base_slug
+        } else {
+            let disambiguated = format!("{}-{}", base_slug, stable_text_hash6(col_name));
+            used_slugs.insert(disambiguated.clone());
+            disambiguated
+        };
         let col_dir = target_dir.join(&col_slug);
         let (_, written) = write_collection_folder(col_name, col_items, &col_dir, style)?;
         total_files += written;
@@ -289,8 +373,12 @@ pub fn export_shelf_to_markdown(
             .filter(|i| i.status == ShelfStatus::Done)
             .count();
         let col_link = match style {
-            ExportStyle::Obsidian => format!("[[{}/_Índice|{}]]", col_slug, col_name),
-            ExportStyle::Markdown => format!("[{}](./{}/_Índice.md)", col_name, col_slug),
+            ExportStyle::Obsidian => {
+                format!("[[{}/_Índice|{}]]", col_slug, sanitize_markdown_label(col_name, true))
+            }
+            ExportStyle::Markdown => {
+                format!("[{}](./{}/_Índice.md)", sanitize_markdown_label(col_name, false), col_slug)
+            }
         };
         root_index.push_str(&format!(
             "- {} ({}/{} concluídos)\n",
@@ -310,6 +398,7 @@ pub fn export_shelf_to_markdown(
         index_file: root_index_path.to_string_lossy().to_string(),
         files_written: total_files,
         collections_exported: by_collection.len(),
+        style,
     })
 }
 
@@ -412,6 +501,51 @@ mod tests {
         let md_index = std::fs::read_to_string(&md.index_file).unwrap();
         assert!(md_index.contains("](./"));
         assert!(!md_index.contains("[["));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn disambiguates_colliding_collection_slugs_and_sanitizes_markdown_links() {
+        let base = std::env::temp_dir().join(format!("crivo-export-collide-{}", uuid::Uuid::new_v4()));
+        let items = vec![
+            make_item(
+                "1",
+                "https://example.com/cpp",
+                "Modern [C++]\nGuide | Part 1",
+                "C++",
+            ),
+            make_item(
+                "2",
+                "https://example.com/csharp",
+                "C# [Async]\nPatterns",
+                "C#",
+            ),
+        ];
+
+        let res = export_shelf_to_markdown(&items, &base, None, ExportStyle::Obsidian).unwrap();
+        assert_eq!(res.collections_exported, 2);
+        // 2 notes + 2 collection indexes + 1 root index = 5 files
+        assert_eq!(res.files_written, 5);
+
+        let root_index = std::fs::read_to_string(&res.index_file).unwrap();
+        // Two distinct collection folder paths must exist
+        let subdirs: Vec<_> = std::fs::read_dir(&base)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().is_dir())
+            .collect();
+        assert_eq!(subdirs.len(), 2, "colliding collection slugs must produce 2 distinct folders");
+
+        // Verify note index inside each subdir has no broken newlines or raw brackets inside [[...|...]]
+        for dir in &subdirs {
+            let col_idx = std::fs::read_to_string(dir.path().join("_Índice.md")).unwrap();
+            assert!(!col_idx.contains("[[") || !col_idx.contains("\nGuide"));
+            assert!(!col_idx.contains("[C++]"));
+            assert!(!col_idx.contains("[Async]"));
+        }
+        assert!(root_index.contains("C++"));
+        assert!(root_index.contains("C#"));
 
         let _ = std::fs::remove_dir_all(&base);
     }

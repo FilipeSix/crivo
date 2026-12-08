@@ -806,6 +806,7 @@ export default function App() {
               onBuildStudyTrail={handleBuildStudyTrail}
               onClearStudyTrail={() => setStudyTrail(null)}
               onExportMarkdown={handleExportMarkdown}
+              onClearExportResult={() => setExportResult(null)}
               onOpenExportFolder={handleOpenExportFolder}
               onOpenItem={(item) => {
                 setCompareCards(undefined);

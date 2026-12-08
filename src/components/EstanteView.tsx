@@ -43,6 +43,7 @@ interface EstanteViewProps {
   ) => Promise<void> | void;
   onClearStudyTrail?: () => void;
   onExportMarkdown?: (collection: string | null) => Promise<void> | void;
+  onClearExportResult?: () => void;
   onOpenExportFolder?: (path: string) => Promise<void> | void;
   onOpenItem: (item: ShelfItem) => void;
   onStatusChange: (id: string, status: ShelfStatus) => void;
@@ -117,6 +118,7 @@ export function EstanteView({
   onBuildStudyTrail,
   onClearStudyTrail,
   onExportMarkdown,
+  onClearExportResult,
   onOpenExportFolder,
   onOpenItem,
   onStatusChange,
@@ -199,6 +201,14 @@ export function EstanteView({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [drawerOpen, filtered, selectedIndex, onOpenItem]);
 
+  const handleSelectCollection = (next: string | null) => {
+    if (next !== selectedCollection) {
+      setSelectedCollection(next);
+      onClearStudyTrail?.();
+      onClearExportResult?.();
+    }
+  };
+
   return (
     <div className="space-y-6 pb-20">
       {/* Page Header */}
@@ -264,20 +274,32 @@ export function EstanteView({
               </strong>{" "}
               ({exportResult.style === "obsidian" ? "Obsidian" : "Markdown"}) em{" "}
               <span className="font-mono-tui text-[var(--dim)] break-all">
-                {exportResult.outputDir}
+                {exportResult.exportPath}
               </span>
             </span>
           </div>
-          {onOpenExportFolder && (
-            <button
-              type="button"
-              onClick={() => void onOpenExportFolder(exportResult.outputDir)}
-              className="btn-secondary h-7 px-2.5 text-[12px] shrink-0"
-            >
-              <FolderOpen size={13} strokeWidth={1.6} />
-              <span>Abrir pasta</span>
-            </button>
-          )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onOpenExportFolder && (
+              <button
+                type="button"
+                onClick={() => void onOpenExportFolder(exportResult.exportPath)}
+                className="btn-secondary h-7 px-2.5 text-[12px]"
+              >
+                <FolderOpen size={13} strokeWidth={1.6} />
+                <span>Abrir pasta</span>
+              </button>
+            )}
+            {onClearExportResult && (
+              <button
+                type="button"
+                onClick={onClearExportResult}
+                aria-label="Fechar aviso de exportação"
+                className="btn-ghost h-7 w-7 p-0 flex items-center justify-center"
+              >
+                <X size={14} strokeWidth={1.6} />
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -291,7 +313,7 @@ export function EstanteView({
             <div className="flex flex-wrap items-center gap-2.5">
               <Route size={15} strokeWidth={1.6} className="text-[var(--accent)]" />
               <h2 className="text-[14px] font-medium text-[var(--fg)]">
-                Trilha de estudo · {studyTrail.collectionLabel}
+                Trilha de estudo · {studyTrail.collection}
               </h2>
               <span className="font-mono-tui text-[11px] text-[var(--muted)] tabular-nums">
                 {studyTrail.totalItems}{" "}
@@ -403,7 +425,9 @@ export function EstanteView({
                             <div className="font-mono-tui text-[11px] text-[var(--muted)] flex items-center gap-2">
                               <span>{step.score}/100</span>
                               <span>· {step.estimatedLabel}</span>
-                              <span>· {step.language}</span>
+                              {matched?.card.language && (
+                                <span>· {matched.card.language}</span>
+                              )}
                             </div>
                             <div className="text-[11px] text-[var(--dim)] leading-snug">
                               {step.rationale}
@@ -491,7 +515,7 @@ export function EstanteView({
               <button
                 type="button"
                 aria-pressed={selectedCollection === null}
-                onClick={() => setSelectedCollection(null)}
+                onClick={() => handleSelectCollection(null)}
                 className={pillClass(selectedCollection === null)}
               >
                 Todas
@@ -504,7 +528,7 @@ export function EstanteView({
                     type="button"
                     aria-pressed={active}
                     onClick={() =>
-                      setSelectedCollection(active ? null : col.name)
+                      handleSelectCollection(active ? null : col.name)
                     }
                     className={`inline-flex items-center gap-2 ${pillClass(
                       active

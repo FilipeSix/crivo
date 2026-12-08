@@ -200,6 +200,14 @@ export type AiProvider = "none" | "ollama" | "gemini" | "openaiCompatible";
 export type ExportStyle = "obsidian" | "markdown";
 export type AiAnalysisMode = "verdict" | "summary" | "studyPlan";
 
+export interface ProviderConfigView {
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+  apiKeyMask: string | null;
+  keyOrigin: string | null;
+}
+
 export interface AppSettingsView {
   aiProvider: AiProvider;
   aiBaseUrl: string;
@@ -208,6 +216,7 @@ export interface AppSettingsView {
   apiKeyMask: string | null;
   exportDir: string;
   exportStyle: ExportStyle;
+  providers?: Partial<Record<AiProvider, ProviderConfigView>>;
 }
 
 export interface SaveAppSettingsRequest {
@@ -240,21 +249,21 @@ export type TrailStage = "fundamentals" | "deepening" | "practice";
 export interface StudyTrailStep {
   order: number;
   stage: TrailStage;
+  stageLabel: string;
   shelfItemId: string;
   title: string;
-  url: string;
   format: MaterialFormat;
-  language: string;
+  score: number;
+  status: ShelfStatus;
   estimatedLabel: string;
   estimatedMinutes: number | null;
-  status: ShelfStatus;
-  score: number;
   rationale: string;
 }
 
 export interface StudyTrail {
-  collectionLabel: string;
+  collection: string;
   totalItems: number;
+  completedItems: number;
   totalEstimatedMinutes: number;
   steps: StudyTrailStep[];
   aiGuidance: string | null;
@@ -262,8 +271,9 @@ export interface StudyTrail {
 }
 
 export interface ExportMarkdownResult {
-  outputDir: string;
+  exportPath: string;
+  indexFile: string;
   filesWritten: number;
-  indexPath: string;
+  collectionsExported: number;
   style: ExportStyle;
 }

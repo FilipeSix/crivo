@@ -66,6 +66,20 @@ function providerDefaults(provider: AiProvider) {
   );
 }
 
+function originOfUrl(raw: string): string | null {
+  try {
+    const parsed = new URL(raw.trim());
+    const protocol = parsed.protocol.toLowerCase();
+    if (protocol !== "http:" && protocol !== "https:") return null;
+    const host = parsed.hostname.toLowerCase();
+    if (!host) return null;
+    const port = parsed.port || (protocol === "https:" ? "443" : "80");
+    return `${protocol}//${host}:${port}`;
+  } catch {
+    return null;
+  }
+}
+
 export function SettingsModal({
   open,
   settings,
@@ -118,11 +132,31 @@ export function SettingsModal({
   if (!open) return null;
 
   const activeMeta = providerDefaults(aiProvider);
-  const showingSavedMask =
+  const savedProviderCfg = settings.providers?.[aiProvider];
+  const providerHasSavedKey =
     activeMeta.needsKey &&
-    aiProvider === settings.aiProvider &&
-    settings.hasApiKey &&
-    !clearApiKey;
+    (savedProviderCfg
+      ? savedProviderCfg.hasApiKey
+      : aiProvider === settings.aiProvider && settings.hasApiKey);
+  const providerApiKeyMask =
+    savedProviderCfg?.apiKeyMask ??
+    (aiProvider === settings.aiProvider ? settings.apiKeyMask : null);
+  const savedKeyOrigin =
+    savedProviderCfg?.keyOrigin ??
+    (aiProvider === settings.aiProvider && settings.hasApiKey
+      ? originOfUrl(settings.aiBaseUrl || activeMeta.defaultUrl)
+      : null);
+  const currentOrigin = originOfUrl(aiBaseUrl || activeMeta.defaultUrl);
+  const originMismatch = Boolean(
+    providerHasSavedKey &&
+      !clearApiKey &&
+      !aiApiKey.trim() &&
+      savedKeyOrigin &&
+      currentOrigin &&
+      savedKeyOrigin !== currentOrigin
+  );
+  const showingSavedMask =
+    providerHasSavedKey && !clearApiKey && !originMismatch;
 
   const handleSelectProvider = (next: AiProvider) => {
     setAiProvider(next);
@@ -130,11 +164,15 @@ export function SettingsModal({
     setClearApiKey(false);
     setTestResult(null);
     setError(null);
-    if (next === settings.aiProvider) {
-      setAiBaseUrl(settings.aiBaseUrl || providerDefaults(next).defaultUrl);
-      setAiModel(settings.aiModel || providerDefaults(next).defaultModel);
+    const savedNext = settings.providers?.[next];
+    const defaults = providerDefaults(next);
+    if (savedNext) {
+      setAiBaseUrl(savedNext.baseUrl || defaults.defaultUrl);
+      setAiModel(savedNext.model || defaults.defaultModel);
+    } else if (next === settings.aiProvider) {
+      setAiBaseUrl(settings.aiBaseUrl || defaults.defaultUrl);
+      setAiModel(settings.aiModel || defaults.defaultModel);
     } else {
-      const defaults = providerDefaults(next);
       setAiBaseUrl(defaults.defaultUrl);
       setAiModel(defaults.defaultModel);
     }
@@ -188,11 +226,12 @@ export function SettingsModal({
       aria-modal="true"
       aria-label="Configurações do Crivo"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4"
-      onClick={onClose}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <form
         onSubmit={handleSubmit}
-        onClick={(e) => e.stopPropagation()}
         className="w-full max-w-[580px] rounded-[12px] border border-[var(--line-strong)] bg-[var(--bg-deep)] text-[var(--fg)] shadow-2xl overflow-hidden"
       >
         {/* Header */}
@@ -236,6 +275,7 @@ export function SettingsModal({
                   <button
                     key={opt.id}
                     type="button"
+                    aria-pressed={selected}
                     onClick={() => handleSelectProvider(opt.id)}
                     className={`rounded-[8px] border px-3 py-2.5 text-left transition-colors cursor-pointer ${
                       selected
@@ -301,7 +341,7 @@ export function SettingsModal({
                       {showingSavedMask && (
                         <div className="flex items-center gap-2">
                           <span className="font-mono-tui text-[11px] text-[var(--ok)]">
-                            Salva ({settings.apiKeyMask})
+                            Salva ({providerApiKeyMask ?? "••••••••"})
                           </span>
                           <button
                             type="button"
@@ -314,6 +354,11 @@ export function SettingsModal({
                             Limpar chave
                           </button>
                         </div>
+                      )}
+                      {originMismatch && (
+                        <span className="font-mono-tui text-[11px] text-[var(--warn)]">
+                          Origem alterada · informe nova chave para este host
+                        </span>
                       )}
                       {clearApiKey && (
                         <span className="font-mono-tui text-[11px] text-[var(--warn)]">
@@ -390,6 +435,7 @@ export function SettingsModal({
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
+                  aria-pressed={exportStyle === "obsidian"}
                   onClick={() => setExportStyle("obsidian")}
                   className={`h-9 px-3 rounded-[8px] border text-[12px] font-medium transition-colors cursor-pointer ${
                     exportStyle === "obsidian"
@@ -401,6 +447,7 @@ export function SettingsModal({
                 </button>
                 <button
                   type="button"
+                  aria-pressed={exportStyle === "markdown"}
                   onClick={() => setExportStyle("markdown")}
                   className={`h-9 px-3 rounded-[8px] border text-[12px] font-medium transition-colors cursor-pointer ${
                     exportStyle === "markdown"
@@ -415,7 +462,10 @@ export function SettingsModal({
           </section>
 
           {error && (
-            <div className="rounded-[8px] border border-[var(--err)]/40 bg-[var(--err)]/10 px-3.5 py-2.5 text-[12px] text-[var(--err)]">
+            <div
+              role="alert"
+              className="rounded-[8px] border border-[var(--err)]/40 bg-[var(--err)]/10 px-3.5 py-2.5 text-[12px] text-[var(--err)]"
+            >
               {error}
             </div>
           )}

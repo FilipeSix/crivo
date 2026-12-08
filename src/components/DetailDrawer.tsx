@@ -7,7 +7,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   AiAnalysisMode,
   AiAnalysisResult,
@@ -98,8 +98,11 @@ export function DetailDrawer({
   const [verdictSavedMsg, setVerdictSavedMsg] = useState<string | null>(null);
   const [notesSavedMsg, setNotesSavedMsg] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
+  const analyzeReqIdRef = useRef(0);
 
   useEffect(() => {
+    analyzeReqIdRef.current += 1;
+    setAnalyzing(false);
     setPromptFeedback(null);
     setVerdictSavedMsg(null);
     setNotesSavedMsg(null);
@@ -143,12 +146,14 @@ export function DetailDrawer({
 
   async function handleAnalyzeDirect() {
     if (!onAnalyzeWithAi) return;
+    const reqId = ++analyzeReqIdRef.current;
     setAnalyzing(true);
     setAiError(null);
     setDirectAiInfo(null);
     setVerdictSavedMsg(null);
     try {
       const res = await onAnalyzeWithAi(goal, targetCards, aiMode);
+      if (analyzeReqIdRef.current !== reqId) return;
       setVerdictText(res.content);
       const secs = (res.elapsedMs / 1000).toFixed(1);
       if (res.savedToShelf) {
@@ -161,9 +166,12 @@ export function DetailDrawer({
         );
       }
     } catch (err) {
+      if (analyzeReqIdRef.current !== reqId) return;
       setAiError(`Falha na análise direta com IA: ${String(err)}`);
     } finally {
-      setAnalyzing(false);
+      if (analyzeReqIdRef.current === reqId) {
+        setAnalyzing(false);
+      }
     }
   }
 

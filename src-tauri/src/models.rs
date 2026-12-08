@@ -473,6 +473,16 @@ pub enum AiAnalysisMode {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ProviderConfigView {
+    pub base_url: String,
+    pub model: String,
+    pub has_api_key: bool,
+    pub api_key_mask: Option<String>,
+    pub key_origin: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppSettingsView {
     pub ai_provider: AiProvider,
     pub ai_base_url: String,
@@ -481,6 +491,8 @@ pub struct AppSettingsView {
     pub api_key_mask: Option<String>,
     pub export_dir: String,
     pub export_style: ExportStyle,
+    #[serde(default)]
+    pub providers: std::collections::BTreeMap<String, ProviderConfigView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -568,6 +580,7 @@ pub struct ExportMarkdownResult {
     pub index_file: String,
     pub files_written: usize,
     pub collections_exported: usize,
+    pub style: ExportStyle,
 }
 
 #[cfg(test)]
@@ -707,6 +720,7 @@ mod tests {
             api_key_mask: Some("sk-...9999".into()),
             export_dir: "C:\\Notas".into(),
             export_style: ExportStyle::Obsidian,
+            providers: std::collections::BTreeMap::new(),
         };
         let json = serde_json::to_string(&view).unwrap();
         assert!(json.contains("\"aiProvider\":\"openaiCompatible\""));
