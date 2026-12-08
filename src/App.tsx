@@ -3,11 +3,17 @@ import { AmbientCanvas } from "./components/AmbientCanvas";
 import { BootSplash } from "./components/BootSplash";
 import { DetailDrawer } from "./components/DetailDrawer";
 import { EstanteView } from "./components/EstanteView";
+import { GuiaView } from "./components/GuiaView";
+import { OnboardingModal } from "./components/OnboardingModal";
 import { RadarView } from "./components/RadarView";
 import { SettingsModal } from "./components/SettingsModal";
 import { Sidebar, type ActiveView } from "./components/Sidebar";
 import { VigiasView } from "./components/VigiasView";
 import { canonicalizeUrl } from "./lib/batchUrls";
+import {
+  markOnboardingSeen,
+  shouldAutoOpenOnboarding,
+} from "./lib/onboarding";
 import {
   analyzeWithAi,
   buildAiPrompt,
@@ -103,6 +109,7 @@ export default function App() {
   const [appSettings, setAppSettings] =
     useState<AppSettingsView>(DEFAULT_SETTINGS);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [studyTrail, setStudyTrail] = useState<StudyTrail | null>(null);
   const [loadingTrail, setLoadingTrail] = useState(false);
   const [exportResult, setExportResult] = useState<ExportMarkdownResult | null>(
@@ -113,6 +120,7 @@ export default function App() {
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const tabTimerRef = useRef<number | null>(null);
+  const bootDoneHandledRef = useRef(false);
 
   const switchView = useCallback((next: ActiveView) => {
     setActiveView((curr) => {
@@ -254,7 +262,26 @@ export default function App() {
     };
   }, []);
 
-  // Global CLI keyboard shortcuts: `/` focuses search, `1`/`2` switch tabs, `Esc` closes drawer
+  const handleBootDone = useCallback(() => {
+    if (bootDoneHandledRef.current) return;
+    bootDoneHandledRef.current = true;
+    if (shouldAutoOpenOnboarding()) {
+      setOnboardingOpen(true);
+    }
+  }, []);
+
+  const handleCloseOnboarding = useCallback(() => {
+    markOnboardingSeen();
+    setOnboardingOpen(false);
+  }, []);
+
+  const handleOnboardingOpenGuia = useCallback(() => {
+    markOnboardingSeen();
+    setOnboardingOpen(false);
+    switchView("guia");
+  }, [switchView]);
+
+  // Global CLI keyboard shortcuts: `/` focuses search, `1`-`4` switch tabs, `Esc` closes overlays
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       const target = e.target as HTMLElement | null;
@@ -265,6 +292,10 @@ export default function App() {
         target?.isContentEditable;
 
       if (e.key === "Escape") {
+        if (onboardingOpen) {
+          handleCloseOnboarding();
+          return;
+        }
         if (settingsOpen) {
           setSettingsOpen(false);
           return;
@@ -274,7 +305,7 @@ export default function App() {
         return;
       }
 
-      if (isTyping || settingsOpen) return;
+      if (isTyping || settingsOpen || onboardingOpen) return;
 
       if (e.key === "/") {
         e.preventDefault();
@@ -286,12 +317,14 @@ export default function App() {
         switchView("estante");
       } else if (e.key === "3") {
         switchView("vigias");
+      } else if (e.key === "4") {
+        switchView("guia");
       }
     }
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [switchView, settingsOpen]);
+  }, [switchView, settingsOpen, onboardingOpen, handleCloseOnboarding]);
 
   const savedUrls = useMemo(
     () => new Set(shelfItems.map((i) => canonicalizeUrl(i.url))),
@@ -724,7 +757,10 @@ export default function App() {
   }
 
   const anyOverlayOpen = Boolean(
-    settingsOpen || drawerCard || (compareCards?.length ?? 0) >= 2
+    settingsOpen ||
+      onboardingOpen ||
+      drawerCard ||
+      (compareCards?.length ?? 0) >= 2
   );
 
   const hasResultsOnScreen =
@@ -732,7 +768,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex bg-[var(--bg)] text-[var(--fg)] relative">
-      <BootSplash />
+      <BootSplash onDone={handleBootDone} />
       <AmbientCanvas
         hasResults={hasResultsOnScreen}
         searching={loading}
@@ -818,7 +854,7 @@ export default function App() {
               }
               onOpenExternal={(url) => void openExternalUrl(url)}
             />
-          ) : (
+          ) : renderedView === "vigias" ? (
             <VigiasView
               watches={watches}
               findings={watchFindings}
@@ -841,6 +877,30 @@ export default function App() {
                 setDrawerCard(finding.card);
               }}
               onOpenExternal={(url) => void openExternalUrl(url)}
+            />
+          ) : (
+            <GuiaView
+              aiConfigured={appSettings.aiProvider !== "none"}
+              onStartTour={() => setOnboardingOpen(true)}
+              onGoToRadar={(focusSearch = false) => {
+                switchView("radar");
+                if (focusSearch) {
+                  window.setTimeout(() => searchInputRef.current?.focus(), 140);
+                }
+              }}
+              onTrySampleSearch={(query) => {
+                switchView("radar");
+                void handleSearch({
+                  query,
+                  mustHave: null,
+                  formats: [],
+                  language: "both",
+                  level: "any",
+                });
+              }}
+              onGoToEstante={() => switchView("estante")}
+              onGoToVigias={() => switchView("vigias")}
+              onOpenSettings={() => setSettingsOpen(true)}
             />
           )}
         </div>
@@ -877,6 +937,12 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         onSave={handleSaveSettings}
         onTestConnection={handleTestAiConnection}
+      />
+
+      <OnboardingModal
+        open={onboardingOpen}
+        onClose={handleCloseOnboarding}
+        onOpenGuia={handleOnboardingOpenGuia}
       />
 
       {toast && (

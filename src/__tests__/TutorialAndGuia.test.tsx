@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import App from "../App";
 import { GuiaView } from "../components/GuiaView";
 import { OnboardingModal } from "../components/OnboardingModal";
 import { Sidebar } from "../components/Sidebar";
@@ -10,6 +11,24 @@ import {
   ONBOARDING_STORAGE_KEY,
   shouldAutoOpenOnboarding,
 } from "../lib/onboarding";
+
+const invokeMock = vi.fn();
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => invokeMock(...args),
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn().mockResolvedValue(() => {}),
+}));
+
+vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({
+  writeText: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("@tauri-apps/plugin-opener", () => ({
+  openUrl: vi.fn().mockResolvedValue(undefined),
+}));
 
 function createMemoryStorage() {
   const map = new Map<string, string>();
@@ -188,5 +207,86 @@ describe("Sidebar Guia nav item & GuiaView", () => {
 
     await user.click(screen.getByRole("button", { name: /ir para vigias/i }));
     expect(onGoToVigias).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("App tutorial & Guia integration", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "get_app_settings") {
+        return Promise.resolve({
+          aiProvider: "none",
+          aiBaseUrl: "",
+          aiModel: "",
+          hasApiKey: false,
+          apiKeyMask: null,
+          exportDir: "C:\\Crivo-Notas",
+          exportStyle: "obsidian",
+        });
+      }
+      if (cmd === "search_materials") {
+        return Promise.resolve({
+          query: "rust async tokio fundamentos",
+          expandedQueries: ["rust async tokio fundamentos"],
+          approved: [],
+          discarded: [],
+          warnings: [],
+          elapsedMs: 120,
+        });
+      }
+      return Promise.resolve([]);
+    });
+  });
+
+  it("opens Guia via shortcut 4 (ignored while typing), reopens tour modal blocking shortcuts, and runs sample search", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    // Typing '4' in Radar search bar must NOT switch to Guia
+    const searchInput = screen.getByPlaceholderText(/o que você quer aprender/i);
+    await user.click(searchInput);
+    await user.type(searchInput, "4");
+    expect(screen.queryByText(/guia rápido do crivo/i)).not.toBeInTheDocument();
+
+    // Blur and press '4' -> switches to Guia
+    searchInput.blur();
+    fireEvent.keyDown(window, { key: "4" });
+    expect(
+      await screen.findByText(/guia rápido do crivo/i)
+    ).toBeInTheDocument();
+
+    // Reopen tour modal from Guia
+    await user.click(
+      screen.getByRole("button", { name: /rever tour inicial/i })
+    );
+    expect(
+      screen.getByRole("dialog", { name: /bem-vindo ao crivo/i })
+    ).toBeInTheDocument();
+
+    // Pressing '2' while tour modal is open must NOT switch to Estante
+    fireEvent.keyDown(window, { key: "2" });
+    expect(screen.queryByText(/estante de estudos/i)).not.toBeInTheDocument();
+
+    // Pressing Escape closes tour modal
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(
+      screen.queryByRole("dialog", { name: /bem-vindo ao crivo/i })
+    ).not.toBeInTheDocument();
+
+    // Clicking 'Testar busca exemplo' switches to Radar and invokes search_materials
+    await user.click(
+      screen.getByRole("button", { name: /testar busca exemplo/i })
+    );
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith(
+        "search_materials",
+        expect.objectContaining({
+          request: expect.objectContaining({
+            query: "rust async tokio fundamentos",
+          }),
+        })
+      );
+    });
   });
 });
