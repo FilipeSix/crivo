@@ -262,12 +262,12 @@ export default function App() {
   async function handleSearch(req: SearchRequest) {
     setLoading(true);
     setError(null);
-    setBatchMeta(null);
-    setLastSearchRequest(req);
     setEvents([]);
     setLastGoal(req.mustHave ? `${req.query} (${req.mustHave})` : req.query);
     try {
       const res = await searchMaterials(req);
+      setBatchMeta(null);
+      setLastSearchRequest(req);
       setResponse(res);
     } catch (err) {
       setError(String(err));
@@ -284,12 +284,12 @@ export default function App() {
   ) {
     setLoading(true);
     setError(null);
-    setBatchMeta(null);
-    setLastSearchRequest(null);
     setEvents([]);
     setLastGoal(mustHave ?? `Inspeção direta: ${url}`);
     try {
       const card = await inspectUrl(url, mustHave, language, level);
+      setBatchMeta(null);
+      setLastSearchRequest(null);
       setResponse({
         query: url,
         expandedQueries: [url],
@@ -311,12 +311,11 @@ export default function App() {
   async function handleInspectBatch(req: BatchInspectRequest) {
     setLoading(true);
     setError(null);
-    setBatchMeta(null);
-    setLastSearchRequest(null);
     setEvents([]);
     setLastGoal(req.mustHave ? `Lote: ${req.mustHave}` : "Crivo em lote");
     try {
       const res = await inspectBatch(req);
+      setLastSearchRequest(null);
       setResponse(res.response);
       const inspectedCount =
         res.response.approved.length + res.response.discarded.length;
@@ -405,14 +404,35 @@ export default function App() {
         (acc, r) => acc + r.autoSavedCount,
         0
       );
+      const failedCount = results.filter((r) => Boolean(r.error)).length;
       if (totalAutoSaved > 0) {
         await refreshShelf();
       }
-      if (totalNew > 0) {
+      if (results.length === 0) {
+        showToast("Nenhum vigia ativo para verificar");
+      } else if (failedCount === results.length) {
         showToast(
-          `Vigias encontraram ${totalNew} ${
-            totalNew === 1 ? "novidade" : "novidades"
-          }`
+          failedCount === 1
+            ? `Vigia "${results[0].watchLabel}" falhou: ${results[0].error}`
+            : `${failedCount} vigias falharam ao consultar fontes`
+        );
+      } else if (totalNew > 0) {
+        showToast(
+          failedCount > 0
+            ? `${totalNew} ${
+                totalNew === 1 ? "novidade encontrada" : "novidades encontradas"
+              } (${failedCount} ${
+                failedCount === 1 ? "vigia falhou" : "vigias falharam"
+              })`
+            : `Vigias encontraram ${totalNew} ${
+                totalNew === 1 ? "novidade" : "novidades"
+              }`
+        );
+      } else if (failedCount > 0) {
+        showToast(
+          `${failedCount} ${
+            failedCount === 1 ? "vigia falhou" : "vigias falharam"
+          } ao consultar fontes`
         );
       } else {
         showToast("Todos os vigias verificados · nenhuma novidade");

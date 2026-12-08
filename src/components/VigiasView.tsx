@@ -237,6 +237,7 @@ export function VigiasView({
   useEffect(() => {
     if (drawerOpen || visibleFindings.length === 0) return;
     function onKeyDown(e: KeyboardEvent) {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       const isTyping =
         target?.tagName === "INPUT" ||
@@ -252,6 +253,7 @@ export function VigiasView({
         e.preventDefault();
         setSelectedIndex((i) => Math.max(0, i - 1));
       } else if (e.key === "x" || e.key === "Enter") {
+        if (e.key === "Enter" && target?.closest("button")) return;
         if (selectedFinding) {
           e.preventDefault();
           onOpenFindingDetail(selectedFinding);
@@ -658,6 +660,7 @@ export function VigiasView({
                     key={w.id}
                     type="button"
                     aria-pressed={active}
+                    title={w.lastError ?? undefined}
                     onClick={() => {
                       setSelectedWatchId(w.id);
                       if (editingWatchId && editingWatchId !== w.id) {

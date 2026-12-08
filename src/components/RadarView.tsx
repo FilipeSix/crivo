@@ -186,6 +186,8 @@ export function RadarView({
               lastSearchRequest.query.trim().toLowerCase() &&
             (w.mustHave?.trim().toLowerCase() ?? "") ===
               (lastSearchRequest.mustHave?.trim().toLowerCase() ?? "") &&
+            [...w.formats].sort().join(",") ===
+              [...lastSearchRequest.formats].sort().join(",") &&
             w.language === lastSearchRequest.language &&
             w.level === lastSearchRequest.level
         )

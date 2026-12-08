@@ -172,7 +172,7 @@ describe("Sidebar Vigias tab & RadarView Vigiar tema", () => {
       "https://spam.example.com/bad",
     ]);
 
-    // When a matching watch already exists -> shows disabled "Vigiado"
+    // When an existing watch has DIFFERENT formats -> Vigiar tema stays enabled
     rerender(
       <RadarView
         loading={false}
@@ -185,6 +185,36 @@ describe("Sidebar Vigias tab & RadarView Vigiar tema", () => {
           makeWatch({
             query: "rust async",
             mustHave: "channels",
+            formats: ["video"],
+            language: "both",
+            level: "intermediate",
+          }),
+        ]}
+        onSearch={vi.fn()}
+        onInspectUrl={vi.fn()}
+        onCreateWatchFromSearch={onCreateWatchFromSearch}
+        onOpenCard={vi.fn()}
+        onSaveCard={vi.fn()}
+        onCompareWithAi={vi.fn()}
+        onOpenExternal={vi.fn()}
+      />
+    );
+    expect(screen.getByRole("button", { name: /vigiar tema/i })).toBeEnabled();
+
+    // When a matching watch already exists (including formats) -> shows disabled "Vigiado"
+    rerender(
+      <RadarView
+        loading={false}
+        events={[]}
+        response={response}
+        error={null}
+        savedUrls={new Set()}
+        lastSearchRequest={req}
+        existingWatches={[
+          makeWatch({
+            query: "rust async",
+            mustHave: "channels",
+            formats: ["guide"],
             language: "both",
             level: "intermediate",
           }),
@@ -410,6 +440,55 @@ describe("VigiasView watch manager & Master-Detail inbox", () => {
     );
     expect(onMarkAllSeen).toHaveBeenCalledWith("w-1");
   });
+
+  it("does not hijack Enter on focused buttons or modified Ctrl+S shortcuts in VigiasView", async () => {
+    const user = userEvent.setup();
+    const onOpenFindingDetail = vi.fn();
+    const onSaveFindingToShelf = vi.fn();
+    const onRunAllWatches = vi.fn();
+
+    const w1 = makeWatch({ id: "w-1", label: "Rust Async", lastError: "Timeout de rede" });
+    const c1 = makeCard("c1", "https://tokio.rs/new", "Tokio Deep Dive", 91);
+    const f1 = makeFinding("f-1", "w-1", "Rust Async", c1, null);
+
+    render(
+      <VigiasView
+        watches={[w1]}
+        findings={[f1]}
+        collections={["Rust"]}
+        savedUrls={new Set()}
+        scanning={false}
+        runningWatchId={null}
+        onCreateWatch={vi.fn()}
+        onUpdateWatch={vi.fn()}
+        onDeleteWatch={vi.fn()}
+        onRunWatch={vi.fn()}
+        onRunAllWatches={onRunAllWatches}
+        onSaveFindingToShelf={onSaveFindingToShelf}
+        onDismissFinding={vi.fn()}
+        onMarkAllSeen={vi.fn()}
+        onOpenFindingDetail={onOpenFindingDetail}
+        onOpenExternal={vi.fn()}
+      />
+    );
+
+    // Watch chip exposes lastError tooltip even in "Todos" view
+    expect(
+      screen.getByRole("button", { name: /rust async/i })
+    ).toHaveAttribute("title", "Timeout de rede");
+
+    // Pressing Enter while focused on a button must activate the button, NOT open DetailDrawer
+    const runAllBtn = screen.getByRole("button", { name: /verificar todos/i });
+    runAllBtn.focus();
+    await user.keyboard("{Enter}");
+    expect(onRunAllWatches).toHaveBeenCalledTimes(1);
+    expect(onOpenFindingDetail).not.toHaveBeenCalled();
+
+    // Pressing Ctrl+S must NOT trigger single-key `s` save shortcut
+    runAllBtn.blur();
+    await user.keyboard("{Control>}s{/Control}");
+    expect(onSaveFindingToShelf).not.toHaveBeenCalled();
+  });
 });
 
 describe("App Radares Vigias integration", () => {
@@ -489,5 +568,67 @@ describe("App Radares Vigias integration", () => {
       expect(tauriApi.saveToShelf).toHaveBeenCalledWith(findingCard, "Gerais");
       expect(tauriApi.updateFindingStatus).toHaveBeenCalledWith("f-9", "saved");
     });
+  });
+
+  it("surfaces offline failures on Verificar todos and keeps lastSearchRequest synced when a follow-up search fails", async () => {
+    const user = userEvent.setup();
+    const w1 = makeWatch({ id: "w-1", label: "Go Concurrency", query: "go concurrency" });
+    const c1 = makeCard("c1", "https://tokio.rs/tutorial", "Tokio Guide", 90);
+
+    vi.mocked(tauriApi.listWatches).mockResolvedValue([w1]);
+    vi.mocked(tauriApi.runDueWatches).mockResolvedValueOnce([
+      {
+        watchId: "w-1",
+        watchLabel: "Rust Async",
+        checkedAt: null,
+        newFindingsCount: 0,
+        autoSavedCount: 0,
+        totalApprovedInSearch: 0,
+        error: "Fontes indisponíveis",
+      },
+    ]);
+    vi.mocked(tauriApi.searchMaterials)
+      .mockResolvedValueOnce({
+        query: "rust async",
+        expandedQueries: ["rust async"],
+        approved: [c1],
+        discarded: [],
+        warnings: [],
+        elapsedMs: 400,
+      })
+      .mockRejectedValueOnce(new Error("Sem conexão"));
+    vi.mocked(tauriApi.createWatch).mockResolvedValueOnce(
+      makeWatch({ id: "w-2", label: "rust async", query: "rust async" })
+    );
+
+    render(<App />);
+
+    // 1. Search A succeeds ("rust async"), Search B fails ("python") -> Vigiar tema must still watch "rust async"
+    const mainInput = screen.getByPlaceholderText(/o que você quer aprender/i);
+    await user.type(mainInput, "rust async{enter}");
+    expect(
+      await screen.findByRole("button", { name: /vigiar tema/i })
+    ).toBeInTheDocument();
+
+    await user.clear(mainInput);
+    await user.type(mainInput, "python{enter}");
+    expect(await screen.findByText(/sem conexão/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /vigiar tema/i }));
+    await waitFor(() => {
+      expect(tauriApi.createWatch).toHaveBeenCalledWith(
+        expect.objectContaining({ query: "rust async" })
+      );
+    });
+
+    // 2. Switch to Vigias and click Verificar todos while offline -> must NOT show false success toast
+    await user.click(screen.getByRole("button", { name: /vigias/i }));
+    await user.click(
+      await screen.findByRole("button", { name: /verificar todos/i })
+    );
+
+    expect(
+      await screen.findByText(/falhou|falharam/i)
+    ).toBeInTheDocument();
   });
 });
