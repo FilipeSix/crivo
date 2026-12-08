@@ -37,6 +37,24 @@ pub enum LanguageFilter {
     En,
 }
 
+impl LanguageFilter {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            LanguageFilter::Both => "both",
+            LanguageFilter::Pt => "pt",
+            LanguageFilter::En => "en",
+        }
+    }
+
+    pub fn from_db(s: &str) -> Self {
+        match s {
+            "pt" => LanguageFilter::Pt,
+            "en" => LanguageFilter::En,
+            _ => LanguageFilter::Both,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DifficultyLevel {
@@ -44,6 +62,26 @@ pub enum DifficultyLevel {
     Beginner,
     Intermediate,
     Advanced,
+}
+
+impl DifficultyLevel {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            DifficultyLevel::Any => "any",
+            DifficultyLevel::Beginner => "beginner",
+            DifficultyLevel::Intermediate => "intermediate",
+            DifficultyLevel::Advanced => "advanced",
+        }
+    }
+
+    pub fn from_db(s: &str) -> Self {
+        match s {
+            "beginner" => DifficultyLevel::Beginner,
+            "intermediate" => DifficultyLevel::Intermediate,
+            "advanced" => DifficultyLevel::Advanced,
+            _ => DifficultyLevel::Any,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -252,6 +290,109 @@ pub struct BatchInspectResponse {
     pub auto_save_collection: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FindingStatus {
+    New,
+    Saved,
+    Dismissed,
+}
+
+impl FindingStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            FindingStatus::New => "new",
+            FindingStatus::Saved => "saved",
+            FindingStatus::Dismissed => "dismissed",
+        }
+    }
+
+    pub fn from_db(s: &str) -> Self {
+        match s {
+            "saved" => FindingStatus::Saved,
+            "dismissed" => FindingStatus::Dismissed,
+            _ => FindingStatus::New,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RadarWatch {
+    pub id: String,
+    pub label: String,
+    pub query: String,
+    pub must_have: Option<String>,
+    pub formats: Vec<MaterialFormat>,
+    pub language: LanguageFilter,
+    pub level: DifficultyLevel,
+    pub min_score: u8,
+    pub interval_hours: u32,
+    pub auto_save_collection: Option<String>,
+    pub enabled: bool,
+    pub last_checked_at: Option<String>,
+    pub last_error: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub new_findings_count: usize,
+    pub total_seen_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchFinding {
+    pub id: String,
+    pub watch_id: String,
+    pub watch_label: String,
+    pub url: String,
+    pub status: FindingStatus,
+    pub found_at: String,
+    pub card: MaterialCard,
+    pub auto_saved_collection: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateWatchRequest {
+    pub label: Option<String>,
+    pub query: String,
+    pub must_have: Option<String>,
+    pub formats: Vec<MaterialFormat>,
+    pub language: LanguageFilter,
+    pub level: DifficultyLevel,
+    pub min_score: u8,
+    pub interval_hours: u32,
+    pub auto_save_collection: Option<String>,
+    #[serde(default)]
+    pub seed_urls: Vec<String>,
+    #[serde(default)]
+    pub mark_checked_now: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateWatchRequest {
+    pub label: Option<String>,
+    pub min_score: Option<u8>,
+    pub interval_hours: Option<u32>,
+    pub auto_save_collection: Option<String>,
+    #[serde(default)]
+    pub clear_auto_save: bool,
+    pub enabled: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchRunResult {
+    pub watch_id: String,
+    pub watch_label: String,
+    pub checked_at: Option<String>,
+    pub new_findings_count: usize,
+    pub auto_saved_count: usize,
+    pub total_approved_in_search: usize,
+    pub error: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,5 +484,39 @@ mod tests {
         assert!(res_json.contains("\"skippedAlreadySaved\":0"));
         assert!(res_json.contains("\"truncatedCount\":0"));
         assert!(res_json.contains("\"autoSavedCount\":1"));
+    }
+
+    #[test]
+    fn watch_models_serialize_camel_case() {
+        let req = CreateWatchRequest {
+            label: Some("Rust Async".into()),
+            query: "rust async tokio".into(),
+            must_have: Some("channels".into()),
+            formats: vec![MaterialFormat::Guide],
+            language: LanguageFilter::Both,
+            level: DifficultyLevel::Intermediate,
+            min_score: 75,
+            interval_hours: 24,
+            auto_save_collection: Some("Rust".into()),
+            seed_urls: vec!["https://tokio.rs".into()],
+            mark_checked_now: true,
+        };
+        let json = serde_json::to_string(&req).unwrap();
+        assert!(json.contains("\"intervalHours\":24"));
+        assert!(json.contains("\"seedUrls\":[\"https://tokio.rs\"]"));
+        assert!(json.contains("\"markCheckedNow\":true"));
+
+        let run = WatchRunResult {
+            watch_id: "w1".into(),
+            watch_label: "Rust Async".into(),
+            checked_at: Some("2026-12-08T12:00:00Z".into()),
+            new_findings_count: 2,
+            auto_saved_count: 1,
+            total_approved_in_search: 5,
+            error: None,
+        };
+        let run_json = serde_json::to_string(&run).unwrap();
+        assert!(run_json.contains("\"newFindingsCount\":2"));
+        assert!(run_json.contains("\"totalApprovedInSearch\":5"));
     }
 }

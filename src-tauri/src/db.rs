@@ -2,12 +2,16 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Mutex;
 
-use chrono::Utc;
+use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use thiserror::Error;
 use uuid::Uuid;
 
-use crate::models::{CollectionSummary, MaterialCard, ShelfItem, ShelfStatus};
+use crate::models::{
+    CollectionSummary, CreateWatchRequest, DifficultyLevel, FindingStatus, LanguageFilter,
+    MaterialCard, MaterialFormat, RadarWatch, ShelfItem, ShelfStatus, UpdateWatchRequest,
+    WatchFinding,
+};
 use crate::sources::canonical_url;
 
 #[derive(Debug, Error)]
@@ -52,6 +56,8 @@ impl Database {
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         conn.execute_batch(
             "
+            PRAGMA foreign_keys = ON;
+
             CREATE TABLE IF NOT EXISTS shelf_items (
                 id TEXT PRIMARY KEY,
                 url TEXT NOT NULL UNIQUE,
@@ -71,6 +77,47 @@ impl Database {
             CREATE INDEX IF NOT EXISTS idx_shelf_collection ON shelf_items(collection);
             CREATE INDEX IF NOT EXISTS idx_shelf_status ON shelf_items(status);
             CREATE INDEX IF NOT EXISTS idx_shelf_canonical_url ON shelf_items(canonical_url);
+
+            CREATE TABLE IF NOT EXISTS radar_watches (
+                id TEXT PRIMARY KEY,
+                label TEXT NOT NULL,
+                query TEXT NOT NULL,
+                must_have TEXT,
+                formats_json TEXT NOT NULL DEFAULT '[]',
+                language TEXT NOT NULL DEFAULT 'both',
+                level TEXT NOT NULL DEFAULT 'any',
+                min_score INTEGER NOT NULL DEFAULT 75,
+                interval_hours INTEGER NOT NULL DEFAULT 24,
+                auto_save_collection TEXT,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                last_checked_at TEXT,
+                last_error TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS watch_seen_urls (
+                watch_id TEXT NOT NULL,
+                canonical_url TEXT NOT NULL,
+                seen_at TEXT NOT NULL,
+                PRIMARY KEY (watch_id, canonical_url),
+                FOREIGN KEY (watch_id) REFERENCES radar_watches(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS watch_findings (
+                id TEXT PRIMARY KEY,
+                watch_id TEXT NOT NULL,
+                url TEXT NOT NULL,
+                canonical_url TEXT NOT NULL,
+                card_json TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'new',
+                found_at TEXT NOT NULL,
+                UNIQUE (watch_id, canonical_url),
+                FOREIGN KEY (watch_id) REFERENCES radar_watches(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_watch_findings_watch_status ON watch_findings(watch_id, status);
+            CREATE INDEX IF NOT EXISTS idx_watch_findings_found_at ON watch_findings(found_at DESC);
             ",
         )?;
         Ok(())
@@ -389,6 +436,476 @@ impl Database {
         Ok(list)
     }
 
+    fn row_to_watch(row: &rusqlite::Row<'_>) -> rusqlite::Result<RadarWatch> {
+        let formats_json: String = row.get(4)?;
+        let formats: Vec<MaterialFormat> =
+            serde_json::from_str(&formats_json).unwrap_or_default();
+        let lang_str: String = row.get(5)?;
+        let level_str: String = row.get(6)?;
+        let min_score: i64 = row.get(7)?;
+        let interval_hours: i64 = row.get(8)?;
+        let enabled_int: i64 = row.get(10)?;
+        let new_findings_count: i64 = row.get(15)?;
+        let total_seen_count: i64 = row.get(16)?;
+
+        Ok(RadarWatch {
+            id: row.get(0)?,
+            label: row.get(1)?,
+            query: row.get(2)?,
+            must_have: row.get(3)?,
+            formats,
+            language: LanguageFilter::from_db(&lang_str),
+            level: DifficultyLevel::from_db(&level_str),
+            min_score: min_score.clamp(0, 100) as u8,
+            interval_hours: interval_hours.max(0) as u32,
+            auto_save_collection: row.get(9)?,
+            enabled: enabled_int != 0,
+            last_checked_at: row.get(11)?,
+            last_error: row.get(12)?,
+            created_at: row.get(13)?,
+            updated_at: row.get(14)?,
+            new_findings_count: new_findings_count.max(0) as usize,
+            total_seen_count: total_seen_count.max(0) as usize,
+        })
+    }
+
+    fn get_watch_locked(conn: &Connection, id: &str) -> Result<RadarWatch, DbError> {
+        conn.query_row(
+            "SELECT w.id, w.label, w.query, w.must_have, w.formats_json, w.language, w.level,
+                    w.min_score, w.interval_hours, w.auto_save_collection, w.enabled,
+                    w.last_checked_at, w.last_error, w.created_at, w.updated_at,
+                    (SELECT COUNT(*) FROM watch_findings f WHERE f.watch_id = w.id AND f.status = 'new') as new_findings_count,
+                    (SELECT COUNT(*) FROM watch_seen_urls s WHERE s.watch_id = w.id) as total_seen_count
+             FROM radar_watches w
+             WHERE w.id = ?1",
+            params![id],
+            Self::row_to_watch,
+        )
+        .optional()?
+        .ok_or_else(|| DbError::NotFound(id.to_string()))
+    }
+
+    pub fn create_watch(&self, req: &CreateWatchRequest) -> Result<RadarWatch, DbError> {
+        let query = req.query.trim();
+        let label = req
+            .label
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(query)
+            .to_string();
+        let must_have = req
+            .must_have
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+        let auto_save_collection = req
+            .auto_save_collection
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+        let formats_json = serde_json::to_string(&req.formats)?;
+        let now = Utc::now().to_rfc3339();
+        let last_checked_at: Option<&str> = if req.mark_checked_now {
+            Some(now.as_str())
+        } else {
+            None
+        };
+        let id = Uuid::new_v4().to_string();
+
+        let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let tx = conn.transaction()?;
+
+        tx.execute(
+            "INSERT INTO radar_watches (
+                id, label, query, must_have, formats_json, language, level,
+                min_score, interval_hours, auto_save_collection, enabled,
+                last_checked_at, last_error, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11, NULL, ?12, ?12)",
+            params![
+                id,
+                label,
+                query,
+                must_have,
+                formats_json,
+                req.language.as_str(),
+                req.level.as_str(),
+                req.min_score.min(100) as i64,
+                req.interval_hours as i64,
+                auto_save_collection,
+                last_checked_at,
+                now
+            ],
+        )?;
+
+        for raw_url in &req.seed_urls {
+            let trimmed = raw_url.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let canon = canonical_url(trimmed);
+            tx.execute(
+                "INSERT OR IGNORE INTO watch_seen_urls (watch_id, canonical_url, seen_at)
+                 VALUES (?1, ?2, ?3)",
+                params![id, canon, now],
+            )?;
+        }
+
+        let watch = Self::get_watch_locked(&tx, &id)?;
+        tx.commit()?;
+        Ok(watch)
+    }
+
+    pub fn list_watches(&self) -> Result<Vec<RadarWatch>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let mut stmt = conn.prepare(
+            "SELECT w.id, w.label, w.query, w.must_have, w.formats_json, w.language, w.level,
+                    w.min_score, w.interval_hours, w.auto_save_collection, w.enabled,
+                    w.last_checked_at, w.last_error, w.created_at, w.updated_at,
+                    (SELECT COUNT(*) FROM watch_findings f WHERE f.watch_id = w.id AND f.status = 'new') as new_findings_count,
+                    (SELECT COUNT(*) FROM watch_seen_urls s WHERE s.watch_id = w.id) as total_seen_count
+             FROM radar_watches w
+             ORDER BY w.enabled DESC, new_findings_count DESC, w.created_at DESC",
+        )?;
+        let rows = stmt.query_map([], Self::row_to_watch)?;
+        let mut list = Vec::new();
+        for row in rows {
+            list.push(row?);
+        }
+        Ok(list)
+    }
+
+    pub fn get_watch(&self, id: &str) -> Result<RadarWatch, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        Self::get_watch_locked(&conn, id)
+    }
+
+    pub fn update_watch(
+        &self,
+        id: &str,
+        req: &UpdateWatchRequest,
+    ) -> Result<RadarWatch, DbError> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let current = Self::get_watch_locked(&conn, id)?;
+
+        let new_label = req
+            .label
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .unwrap_or(current.label);
+        let new_min_score = req.min_score.unwrap_or(current.min_score).min(100);
+        let new_interval = req.interval_hours.unwrap_or(current.interval_hours);
+        let new_enabled = req.enabled.unwrap_or(current.enabled);
+        let new_auto_save = if req.clear_auto_save {
+            None
+        } else if let Some(ref col) = req.auto_save_collection {
+            let trimmed = col.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        } else {
+            current.auto_save_collection
+        };
+
+        conn.execute(
+            "UPDATE radar_watches
+             SET label = ?1, min_score = ?2, interval_hours = ?3,
+                 auto_save_collection = ?4, enabled = ?5, updated_at = ?6
+             WHERE id = ?7",
+            params![
+                new_label,
+                new_min_score as i64,
+                new_interval as i64,
+                new_auto_save,
+                if new_enabled { 1i64 } else { 0i64 },
+                now,
+                id
+            ],
+        )?;
+
+        Self::get_watch_locked(&conn, id)
+    }
+
+    pub fn delete_watch(&self, id: &str) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let affected = conn.execute("DELETE FROM radar_watches WHERE id = ?1", params![id])?;
+        if affected == 0 {
+            return Err(DbError::NotFound(id.to_string()));
+        }
+        Ok(())
+    }
+
+    pub fn list_due_watches(
+        &self,
+        force_all: bool,
+        max_due: usize,
+    ) -> Result<Vec<RadarWatch>, DbError> {
+        let all = self.list_watches()?;
+        let now = Utc::now();
+
+        let mut candidates: Vec<RadarWatch> = all
+            .into_iter()
+            .filter(|w| {
+                if !w.enabled {
+                    return false;
+                }
+                if force_all {
+                    return true;
+                }
+                if w.interval_hours == 0 {
+                    return false;
+                }
+                match &w.last_checked_at {
+                    None => true,
+                    Some(ts) => match DateTime::parse_from_rfc3339(ts) {
+                        Ok(dt) => {
+                            let elapsed = now.signed_duration_since(dt.with_timezone(&Utc));
+                            elapsed >= ChronoDuration::hours(w.interval_hours as i64)
+                        }
+                        Err(_) => true,
+                    },
+                }
+            })
+            .collect();
+
+        // Oldest / never-checked first
+        candidates.sort_by(|a, b| a.last_checked_at.cmp(&b.last_checked_at));
+        if max_due > 0 && candidates.len() > max_due {
+            candidates.truncate(max_due);
+        }
+        Ok(candidates)
+    }
+
+    pub fn list_watch_seen_urls(&self, watch_id: &str) -> Result<HashSet<String>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let mut stmt = conn.prepare(
+            "SELECT canonical_url FROM watch_seen_urls WHERE watch_id = ?1",
+        )?;
+        let rows = stmt.query_map(params![watch_id], |row| row.get::<_, String>(0))?;
+        let mut set = HashSet::new();
+        for row in rows {
+            set.insert(row?);
+        }
+        Ok(set)
+    }
+
+    pub fn record_watch_run_success(
+        &self,
+        watch_id: &str,
+        all_approved_urls: &[String],
+        new_cards: &[MaterialCard],
+        auto_save_collection: Option<&str>,
+    ) -> Result<(usize, usize, String), DbError> {
+        let now = Utc::now().to_rfc3339();
+        let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let tx = conn.transaction()?;
+
+        // Ensure watch exists
+        let _ = Self::get_watch_locked(&tx, watch_id)?;
+
+        // 1. Record all approved URLs from this sweep as seen for this watch
+        for url in all_approved_urls {
+            let trimmed = url.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let canon = canonical_url(trimmed);
+            tx.execute(
+                "INSERT OR IGNORE INTO watch_seen_urls (watch_id, canonical_url, seen_at)
+                 VALUES (?1, ?2, ?3)",
+                params![watch_id, canon, now],
+            )?;
+        }
+
+        // 2. Insert new findings with status = 'new' (deduped via UNIQUE(watch_id, canonical_url))
+        let mut inserted_findings = 0usize;
+        for card in new_cards {
+            let canon = canonical_url(&card.url);
+            let card_json = serde_json::to_string(card)?;
+            let fid = Uuid::new_v4().to_string();
+            let affected = tx.execute(
+                "INSERT OR IGNORE INTO watch_findings (id, watch_id, url, canonical_url, card_json, status, found_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'new', ?6)",
+                params![fid, watch_id, card.url, canon, card_json, now],
+            )?;
+            if affected > 0 {
+                inserted_findings += 1;
+            }
+            tx.execute(
+                "INSERT OR IGNORE INTO watch_seen_urls (watch_id, canonical_url, seen_at)
+                 VALUES (?1, ?2, ?3)",
+                params![watch_id, canon, now],
+            )?;
+        }
+
+        // 3. Optional auto-save to shelf (preserves existing collection on already-saved items)
+        let mut auto_saved_count = 0usize;
+        if let Some(col) = auto_save_collection
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            for card in new_cards {
+                let card_json = serde_json::to_string(card)?;
+                let canon = canonical_url(&card.url);
+                if let Some(existing_id) = Self::find_existing_id(&tx, &card.url)? {
+                    tx.execute(
+                        "UPDATE shelf_items
+                         SET title = ?1, format = ?2, language = ?3, card_json = ?4, canonical_url = ?5, updated_at = ?6
+                         WHERE id = ?7",
+                        params![
+                            card.title,
+                            card.format.as_str(),
+                            card.language,
+                            card_json,
+                            canon,
+                            now,
+                            existing_id
+                        ],
+                    )?;
+                } else {
+                    let new_id = Uuid::new_v4().to_string();
+                    tx.execute(
+                        "INSERT INTO shelf_items (id, url, canonical_url, title, format, language, collection, status, notes, ai_verdict, card_json, created_at, updated_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '', NULL, ?9, ?10, ?10)",
+                        params![
+                            new_id,
+                            card.url,
+                            canon,
+                            card.title,
+                            card.format.as_str(),
+                            card.language,
+                            col,
+                            ShelfStatus::ToStudy.as_str(),
+                            card_json,
+                            now
+                        ],
+                    )?;
+                    auto_saved_count += 1;
+                }
+            }
+        }
+
+        // 4. Advance last_checked_at and clear last_error
+        tx.execute(
+            "UPDATE radar_watches
+             SET last_checked_at = ?1, last_error = NULL, updated_at = ?1
+             WHERE id = ?2",
+            params![now, watch_id],
+        )?;
+
+        tx.commit()?;
+        Ok((inserted_findings, auto_saved_count, now))
+    }
+
+    pub fn record_watch_run_error(&self, watch_id: &str, error_message: &str) -> Result<(), DbError> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let affected = conn.execute(
+            "UPDATE radar_watches
+             SET last_error = ?1, updated_at = ?2
+             WHERE id = ?3",
+            params![error_message, now, watch_id],
+        )?;
+        if affected == 0 {
+            return Err(DbError::NotFound(watch_id.to_string()));
+        }
+        Ok(())
+    }
+
+    fn row_to_finding(row: &rusqlite::Row<'_>) -> rusqlite::Result<WatchFinding> {
+        let status_str: String = row.get(4)?;
+        let card_json: String = row.get(6)?;
+        let card: MaterialCard = serde_json::from_str(&card_json).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(
+                6,
+                rusqlite::types::Type::Text,
+                Box::new(e),
+            )
+        })?;
+        Ok(WatchFinding {
+            id: row.get(0)?,
+            watch_id: row.get(1)?,
+            watch_label: row.get(2)?,
+            url: row.get(3)?,
+            status: FindingStatus::from_db(&status_str),
+            found_at: row.get(5)?,
+            card,
+            auto_saved_collection: row.get(7)?,
+        })
+    }
+
+    pub fn list_watch_findings(
+        &self,
+        watch_id: Option<&str>,
+        include_dismissed: bool,
+    ) -> Result<Vec<WatchFinding>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let sql = "SELECT f.id, f.watch_id, w.label, f.url, f.status, f.found_at, f.card_json,
+                          (SELECT s.collection FROM shelf_items s WHERE s.canonical_url = f.canonical_url OR s.url = f.url LIMIT 1) as saved_col
+                   FROM watch_findings f
+                   INNER JOIN radar_watches w ON w.id = f.watch_id
+                   WHERE (?1 IS NULL OR f.watch_id = ?1)
+                     AND (?2 = 1 OR f.status = 'new')
+                   ORDER BY f.found_at DESC";
+        let mut stmt = conn.prepare(sql)?;
+        let include_flag: i64 = if include_dismissed { 1 } else { 0 };
+        let rows = stmt.query_map(params![watch_id, include_flag], Self::row_to_finding)?;
+        let mut list = Vec::new();
+        for row in rows {
+            list.push(row?);
+        }
+        Ok(list)
+    }
+
+    pub fn update_finding_status(
+        &self,
+        id: &str,
+        status: FindingStatus,
+    ) -> Result<WatchFinding, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let affected = conn.execute(
+            "UPDATE watch_findings SET status = ?1 WHERE id = ?2",
+            params![status.as_str(), id],
+        )?;
+        if affected == 0 {
+            return Err(DbError::NotFound(id.to_string()));
+        }
+        conn.query_row(
+            "SELECT f.id, f.watch_id, w.label, f.url, f.status, f.found_at, f.card_json,
+                    (SELECT s.collection FROM shelf_items s WHERE s.canonical_url = f.canonical_url OR s.url = f.url LIMIT 1) as saved_col
+             FROM watch_findings f
+             INNER JOIN radar_watches w ON w.id = f.watch_id
+             WHERE f.id = ?1",
+            params![id],
+            Self::row_to_finding,
+        )
+        .optional()?
+        .ok_or_else(|| DbError::NotFound(id.to_string()))
+    }
+
+    pub fn mark_all_findings_seen(&self, watch_id: Option<&str>) -> Result<usize, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let affected = if let Some(wid) = watch_id {
+            conn.execute(
+                "UPDATE watch_findings SET status = 'dismissed' WHERE watch_id = ?1 AND status = 'new'",
+                params![wid],
+            )?
+        } else {
+            conn.execute(
+                "UPDATE watch_findings SET status = 'dismissed' WHERE status = 'new'",
+                [],
+            )?
+        };
+        Ok(affected)
+    }
+
     fn get_by_id_locked(conn: &Connection, id: &str) -> Result<ShelfItem, DbError> {
         conn.query_row(
             "SELECT id, url, collection, status, notes, ai_verdict, card_json, created_at, updated_at
@@ -553,5 +1070,159 @@ mod tests {
         assert_eq!(rust_item.collection, "Rust");
         assert_eq!(rust_item.card.title, "Guia Rust v2");
         assert_eq!(tokio_item.collection, "Estudos");
+    }
+
+    fn make_watch_req(query: &str, interval_hours: u32, mark_checked_now: bool) -> CreateWatchRequest {
+        CreateWatchRequest {
+            label: None,
+            query: query.into(),
+            must_have: None,
+            formats: vec![MaterialFormat::Guide],
+            language: LanguageFilter::Both,
+            level: DifficultyLevel::Any,
+            min_score: 75,
+            interval_hours,
+            auto_save_collection: None,
+            seed_urls: vec![],
+            mark_checked_now,
+        }
+    }
+
+    #[test]
+    fn test_watch_crud_seed_urls_and_cascade_delete() {
+        let db = Database::open_in_memory().unwrap();
+        let mut req = make_watch_req("rust async", 24, true);
+        req.seed_urls = vec![
+            "https://tokio.rs/tutorial/".into(),
+            "https://tokio.rs/tutorial#intro".into(),
+            "https://docs.rs/tokio".into(),
+        ];
+
+        let created = db.create_watch(&req).unwrap();
+        assert_eq!(created.label, "rust async");
+        assert_eq!(created.total_seen_count, 2);
+        assert!(created.last_checked_at.is_some());
+
+        let finding_card = sample_card("f1", "https://example.com/new-async", "New Async Guide");
+        let (inserted, _, _) = db
+            .record_watch_run_success(&created.id, &[finding_card.url.clone()], &[finding_card], None)
+            .unwrap();
+        assert_eq!(inserted, 1);
+
+        let updated = db
+            .update_watch(
+                &created.id,
+                &UpdateWatchRequest {
+                    label: Some("Tokio Watch".into()),
+                    min_score: Some(80),
+                    interval_hours: Some(168),
+                    auto_save_collection: Some("Rust".into()),
+                    clear_auto_save: false,
+                    enabled: Some(false),
+                },
+            )
+            .unwrap();
+        assert_eq!(updated.label, "Tokio Watch");
+        assert_eq!(updated.min_score, 80);
+        assert_eq!(updated.interval_hours, 168);
+        assert_eq!(updated.auto_save_collection.as_deref(), Some("Rust"));
+        assert!(!updated.enabled);
+
+        db.delete_watch(&created.id).unwrap();
+        assert!(db.list_watches().unwrap().is_empty());
+        assert!(db.list_watch_seen_urls(&created.id).unwrap().is_empty());
+        assert!(db.list_watch_findings(Some(&created.id), true).unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_list_due_watches_respects_enabled_manual_interval_and_cap() {
+        let db = Database::open_in_memory().unwrap();
+
+        // 1 disabled (never due)
+        let disabled = db.create_watch(&make_watch_req("disabled topic", 24, false)).unwrap();
+        db.update_watch(
+            &disabled.id,
+            &UpdateWatchRequest {
+                enabled: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        // 1 manual (interval 0 -> not due on auto sweep, included in force_all)
+        db.create_watch(&make_watch_req("manual topic", 0, false)).unwrap();
+
+        // 1 recently checked (not overdue yet)
+        db.create_watch(&make_watch_req("fresh topic", 24, true)).unwrap();
+
+        // 6 overdue enabled watches (last_checked_at = NULL)
+        for i in 1..=6 {
+            db.create_watch(&make_watch_req(&format!("overdue {}", i), 24, false))
+                .unwrap();
+        }
+
+        let auto_due = db.list_due_watches(false, 5).unwrap();
+        assert_eq!(auto_due.len(), 5);
+        assert!(auto_due.iter().all(|w| w.enabled && w.interval_hours > 0));
+
+        let forced = db.list_due_watches(true, 50).unwrap();
+        assert_eq!(forced.len(), 8); // all enabled watches (6 overdue + 1 fresh + 1 manual)
+    }
+
+    #[test]
+    fn test_record_watch_run_success_and_error_behavior() {
+        let db = Database::open_in_memory().unwrap();
+        let existing_shelf = sample_card("s1", "https://example.com/already/", "Already On Shelf");
+        db.save_material(&existing_shelf, "Rust").unwrap();
+
+        let watch = db.create_watch(&make_watch_req("rust books", 24, false)).unwrap();
+        assert!(watch.last_checked_at.is_none());
+
+        // Error must set last_error WITHOUT advancing last_checked_at
+        db.record_watch_run_error(&watch.id, "Todas as fontes falharam").unwrap();
+        let errored = db.get_watch(&watch.id).unwrap();
+        assert_eq!(errored.last_error.as_deref(), Some("Todas as fontes falharam"));
+        assert!(errored.last_checked_at.is_none());
+
+        // Success clears last_error, advances last_checked_at, auto-saves preserving existing collection
+        let fresh = sample_card("n1", "https://example.com/fresh-guide", "Fresh Rust Book");
+        let (inserted, auto_saved, _) = db
+            .record_watch_run_success(
+                &watch.id,
+                &[fresh.url.clone(), "https://example.com/already#top".into()],
+                &[fresh.clone(), sample_card("s1b", "https://example.com/already#top", "Dup")],
+                Some("Novidades"),
+            )
+            .unwrap();
+        assert_eq!(inserted, 2);
+        assert_eq!(auto_saved, 1);
+
+        let after = db.get_watch(&watch.id).unwrap();
+        assert!(after.last_error.is_none());
+        assert!(after.last_checked_at.is_some());
+        assert_eq!(after.new_findings_count, 2);
+
+        let shelf = db.list_shelf(None, None, None).unwrap();
+        assert_eq!(
+            shelf.iter().find(|i| i.url.contains("/already")).unwrap().collection,
+            "Rust"
+        );
+        assert_eq!(
+            shelf.iter().find(|i| i.url.contains("/fresh-guide")).unwrap().collection,
+            "Novidades"
+        );
+
+        let findings = db.list_watch_findings(Some(&watch.id), false).unwrap();
+        assert_eq!(findings.len(), 2);
+        assert_eq!(findings[0].status, FindingStatus::New);
+
+        let updated_finding = db
+            .update_finding_status(&findings[0].id, FindingStatus::Saved)
+            .unwrap();
+        assert_eq!(updated_finding.status, FindingStatus::Saved);
+
+        let cleared = db.mark_all_findings_seen(Some(&watch.id)).unwrap();
+        assert_eq!(cleared, 1);
+        assert!(db.list_watch_findings(Some(&watch.id), false).unwrap().is_empty());
     }
 }
