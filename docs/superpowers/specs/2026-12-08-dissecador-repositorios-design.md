@@ -76,31 +76,31 @@ O **Dissecador de Repositórios** usa o motor nativo em **Rust** do Crivo para a
 Todos serializados em `camelCase`:
 - `RepoSourceKind`: `"local" | "github"`
 - `ReadingPhase`: `"entry" | "data" | "core" | "feature"`
-- `RepoModuleSummary`: `{ path, fileCount, loc, primaryLanguage }`
+- `RepoModuleSummary`: `{ path, fileCount, loc: Option<usize>, primaryLanguage }` *(em repos grandes do GitHub >40 arquivos, `fileCount` reflete a árvore Git completa para mostrar a macro-arquitetura real; `loc` é `Some(n)` apenas para módulos com arquivos baixados e `None` nos demais, evitando exibir `0 linhas` enganoso)*
 - `RepoReadingStep`: `{ order, phase, phaseLabel, path, language, loc, inDegree, outDegree, importanceScore, keySymbols, imports, importedBy, whyRead, previewLines, sourceUrl }`
-- `RepoDissection`: `{ name, sourceKind, sourceLabel, description, stack, totalSourceFiles, analyzedFiles, testFilesCount, totalLoc, modules, readingOrder, warnings, elapsedMs }`
+- `RepoDissection`: `{ name, sourceKind, sourceLabel, description, stack, totalSourceFiles, analyzedFiles, testFilesCount, totalLoc, isPartialAnalysis, modules, readingOrder, warnings, elapsedMs }` *(quando `isPartialAnalysis == true`, a UI rotula `totalLoc` claramente como linhas dos arquivos analisados na amostra)*
 
 ### 4.5. Comandos Tauri & Segurança (`src-tauri/src/commands.rs` & `lib.rs`)
 1. `dissect_repository(state, target: String) -> Result<RepoDissection, String>`
    - Se local, armazena o caminho canonicalizado em `state.last_dissected_root: std::sync::Mutex<Option<PathBuf>>`. Se GitHub, limpa `last_dissected_root` para `None`.
-2. `open_repo_file(app, state, relative_path: String) -> Result<(), String>`
+2. `reveal_repo_file(app, state, relative_path: String) -> Result<(), String>` *(Decisão de segurança — Windows RCE guard)*
    - Valida que `last_dissected_root` está preenchido, rejeita caminhos absolutos ou `..`, resolve `root.join(relative_path)`, canonicaliza e exige `canon_file.starts_with(&canon_root)` e `canon_file.is_file()`.
-   - Remove prefixo verbatim Windows (`\\?\UNC\` / `\\?\`) antes de chamar `app.opener().open_path(...)`.
-3. `build_repo_ai_prompt(dissection: RepoDissection) -> Result<AiPromptBundle, String>`
-   - Monta um prompt compacto (< 8.000 chars) com stack, módulos e a ordem de leitura calculada para colar em qualquer IA gratuita.
+   - Remove prefixo verbatim Windows (`\\?\UNC\` / `\\?\`) e chama `app.opener().reveal_item_in_dir(display_path)` em vez de `open_path` — garantindo que clicar em arquivos `.js`/`.py` de repositórios desconhecidos **nunca** execute `wscript.exe`/`python.exe` no Windows, destacando o arquivo com segurança no Explorer/gerenciador de arquivos.
+3. `build_repo_ai_prompt(dissection: RepoDissection) -> Result<AiPromptBundle, String>` *(Decisão de privacidade — metadados apenas)*
+   - Monta um prompt compacto (< 6.000 chars) usando **estritamente metadados estruturais** (stack, módulos, caminhos, papéis, símbolos públicos, grafo de imports e `whyRead`) — **nunca inclui `previewLines` / código-fonte bruto**, protegendo repositórios privados locais.
 4. `explain_repo_with_ai(state, dissection: RepoDissection) -> Result<AiAnalysisResult, String>`
-   - Usa o provedor configurado em `app_settings` (`ai_client::run_completion`) para gerar uma explicação arquitetural em português sobre o mapa dissecado. Retorna erro amigável se `ai_provider == None`.
+   - Reutiliza `build_repo_ai_prompt` (metadados apenas) + `ai_client::run_completion` com o provedor configurado em `app_settings`. Retorna erro amigável se `ai_provider == None`.
 
 ### 4.6. Interface do Usuário (`OficinaView.tsx`, `Sidebar.tsx`, `App.tsx`, `GuiaView.tsx`)
 - **`Sidebar.tsx`:** adiciona 5ª aba `Oficina` (`Wrench`, keycap `5`, `navRailY = 160`), atualizando `ActiveView = "radar" | "estante" | "vigias" | "guia" | "oficina"`.
 - **`OficinaView.tsx` (`~/oficina`):**
   - Header com 2 sub-abas: **`Dissecador de Código`** (ativo) e **`Raio-X de Pastas & PDFs`** (indicador discreto *"Em breve · Parte 2"*).
-  - Input principal aceitando caminho local ou URL pública do GitHub + botão **"Dissecar"** + 2 chips de exemplo rápido (`github.com/BurntSushi/ripgrep` e `github.com/tauri-apps/tauri`, ou colar caminho local).
+  - Input principal aceitando caminho local ou URL pública do GitHub + botão **"Dissecar"** + 2 chips de exemplo rápido (`github.com/BurntSushi/ripgrep` e `github.com/tauri-apps/tauri`, além de dica para colar caminho de uma pasta local).
   - Estado de resultado em **Master-Detail Obsidian & Champagne Gold**:
-    - Faixa de resumo: nome, stack tags, arquivos/LOC, tempo, botões **"Copiar mapa p/ IA"** e (se IA configurada) **"Explicar arquitetura com IA"** (exibindo resposta inline expansível).
-    - Faixa de **Módulos principais** (diretórios com contagem de arquivos e LOC).
+    - Faixa de resumo: nome, stack tags, arquivos/LOC (indicando amostra quando `isPartialAnalysis`), tempo, botões **"Copiar mapa p/ IA"** e (se IA configurada) **"Explicar arquitetura com IA"** (exibindo resposta inline expansível).
+    - Faixa de **Módulos principais** (diretórios com contagem de arquivos e LOC quando disponível).
     - Esquerda: lista `~/ordem-de-leitura` (`#1..#N`) com badge de fase, caminho, linguagem, LOC, `← N refs` e navegação por teclado `j`/`k`.
-    - Direita (sticky): inspetor detalhado do arquivo selecionado com *"Por que ler"*, símbolos-chave, chips de `Importado por` e `Importa` (clicáveis para saltar direto para o passo correspondente quando presente na lista!), botão **"Abrir arquivo"** (local) / **"Abrir no GitHub"** (remoto) e prévia de código em `JetBrains Mono`.
+    - Direita (sticky): inspetor detalhado do arquivo selecionado com *"Por que ler"*, símbolos-chave, chips de `Importado por` e `Importa` (clicáveis para saltar direto para o passo correspondente quando presente na lista!), botão **"Mostrar na pasta"** (local) / **"Abrir no GitHub"** (remoto), botão **"Copiar caminho"** e prévia de código em `JetBrains Mono`.
 - **`App.tsx`:** atalho global `5` → `switchView("oficina")`, handlers para os 4 novos comandos IPC, e atualização do atalho `1–5` no `GuiaView.tsx`.
 
 ## 5. O Que Fica a Critério do Implementador
