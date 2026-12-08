@@ -5,12 +5,13 @@ use std::sync::Mutex;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use thiserror::Error;
+use url::Url;
 use uuid::Uuid;
 
 use crate::models::{
-    CollectionSummary, CreateWatchRequest, DifficultyLevel, FindingStatus, LanguageFilter,
-    MaterialCard, MaterialFormat, RadarWatch, ShelfItem, ShelfStatus, UpdateWatchRequest,
-    WatchFinding,
+    AiProvider, AppSettingsView, CollectionSummary, CreateWatchRequest, DifficultyLevel,
+    ExportStyle, FindingStatus, LanguageFilter, MaterialCard, MaterialFormat, RadarWatch,
+    SaveAppSettingsRequest, ShelfItem, ShelfStatus, UpdateWatchRequest, WatchFinding,
 };
 use crate::sources::canonical_url;
 
@@ -118,6 +119,12 @@ impl Database {
 
             CREATE INDEX IF NOT EXISTS idx_watch_findings_watch_status ON watch_findings(watch_id, status);
             CREATE INDEX IF NOT EXISTS idx_watch_findings_found_at ON watch_findings(found_at DESC);
+
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
             ",
         )?;
         Ok(())
@@ -906,6 +913,258 @@ impl Database {
         Ok(affected)
     }
 
+    fn get_setting_locked(conn: &Connection, key: &str) -> Result<Option<String>, DbError> {
+        let val: Option<String> = conn
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(val)
+    }
+
+    fn set_setting_locked(
+        conn: &Connection,
+        key: &str,
+        value: &str,
+        now: &str,
+    ) -> Result<(), DbError> {
+        conn.execute(
+            "INSERT INTO app_settings (key, value, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            params![key, value, now],
+        )?;
+        Ok(())
+    }
+
+    fn delete_setting_locked(conn: &Connection, key: &str) -> Result<(), DbError> {
+        conn.execute("DELETE FROM app_settings WHERE key = ?1", params![key])?;
+        Ok(())
+    }
+
+    fn provider_key_slot(provider: AiProvider) -> Option<(&'static str, &'static str)> {
+        match provider {
+            AiProvider::Gemini => Some(("ai_api_key_gemini", "ai_api_key_gemini_origin")),
+            AiProvider::OpenaiCompatible => Some((
+                "ai_api_key_openai_compatible",
+                "ai_api_key_openai_compatible_origin",
+            )),
+            AiProvider::None | AiProvider::Ollama => None,
+        }
+    }
+
+    fn provider_url_model_slots(provider: AiProvider) -> Option<(&'static str, &'static str)> {
+        match provider {
+            AiProvider::Ollama => Some(("ai_base_url_ollama", "ai_model_ollama")),
+            AiProvider::Gemini => Some(("ai_base_url_gemini", "ai_model_gemini")),
+            AiProvider::OpenaiCompatible => Some((
+                "ai_base_url_openai_compatible",
+                "ai_model_openai_compatible",
+            )),
+            AiProvider::None => None,
+        }
+    }
+
+    pub fn origin_of_url(raw: &str) -> Option<String> {
+        let parsed = Url::parse(raw.trim()).ok()?;
+        let scheme = parsed.scheme().to_ascii_lowercase();
+        if scheme != "http" && scheme != "https" {
+            return None;
+        }
+        let host = parsed.host_str()?.to_ascii_lowercase();
+        let port = parsed.port_or_known_default()?;
+        Some(format!("{}://{}:{}", scheme, host, port))
+    }
+
+    pub fn mask_api_key(key: &str) -> Option<String> {
+        let trimmed = key.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let chars: Vec<char> = trimmed.chars().collect();
+        if chars.len() <= 8 {
+            return Some("••••••••".into());
+        }
+        let prefix: String = chars[..4].iter().collect();
+        let suffix: String = chars[chars.len() - 4..].iter().collect();
+        Some(format!("{}...{}", prefix, suffix))
+    }
+
+    fn build_settings_view_locked(
+        conn: &Connection,
+        default_export_dir: &Path,
+    ) -> Result<AppSettingsView, DbError> {
+        let provider = Self::get_setting_locked(conn, "ai_provider")?
+            .map(|s| AiProvider::from_db(&s))
+            .unwrap_or(AiProvider::None);
+
+        let (ai_base_url, ai_model) = if let Some((url_slot, model_slot)) =
+            Self::provider_url_model_slots(provider)
+        {
+            let url = Self::get_setting_locked(conn, url_slot)?
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| provider.default_base_url().to_string());
+            let model = Self::get_setting_locked(conn, model_slot)?
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| provider.default_model().to_string());
+            (url, model)
+        } else {
+            (String::new(), String::new())
+        };
+
+        let saved_key = if let Some((key_slot, _)) = Self::provider_key_slot(provider) {
+            Self::get_setting_locked(conn, key_slot)?.filter(|s| !s.trim().is_empty())
+        } else {
+            None
+        };
+        let has_api_key = saved_key.is_some();
+        let api_key_mask = saved_key.as_deref().and_then(Self::mask_api_key);
+
+        let export_dir = Self::get_setting_locked(conn, "export_dir")?
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| default_export_dir.to_string_lossy().to_string());
+
+        let export_style = Self::get_setting_locked(conn, "export_style")?
+            .map(|s| ExportStyle::from_db(&s))
+            .unwrap_or(ExportStyle::Obsidian);
+
+        Ok(AppSettingsView {
+            ai_provider: provider,
+            ai_base_url,
+            ai_model,
+            has_api_key,
+            api_key_mask,
+            export_dir,
+            export_style,
+        })
+    }
+
+    pub fn get_app_settings(&self, default_export_dir: &Path) -> Result<AppSettingsView, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        Self::build_settings_view_locked(&conn, default_export_dir)
+    }
+
+    pub fn save_app_settings(
+        &self,
+        req: &SaveAppSettingsRequest,
+        default_export_dir: &Path,
+    ) -> Result<AppSettingsView, DbError> {
+        let now = Utc::now().to_rfc3339();
+        let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let tx = conn.transaction()?;
+
+        Self::set_setting_locked(&tx, "ai_provider", req.ai_provider.as_str(), &now)?;
+
+        let effective_base_url = if req.ai_base_url.trim().is_empty() {
+            req.ai_provider.default_base_url().to_string()
+        } else {
+            req.ai_base_url.trim().to_string()
+        };
+        let effective_model = if req.ai_model.trim().is_empty() {
+            req.ai_provider.default_model().to_string()
+        } else {
+            req.ai_model.trim().to_string()
+        };
+
+        if let Some((url_slot, model_slot)) = Self::provider_url_model_slots(req.ai_provider) {
+            Self::set_setting_locked(&tx, url_slot, &effective_base_url, &now)?;
+            Self::set_setting_locked(&tx, model_slot, &effective_model, &now)?;
+        }
+
+        if let Some((key_slot, origin_slot)) = Self::provider_key_slot(req.ai_provider) {
+            if req.clear_api_key {
+                Self::delete_setting_locked(&tx, key_slot)?;
+                Self::delete_setting_locked(&tx, origin_slot)?;
+            } else if let Some(raw_key) = req
+                .ai_api_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Self::set_setting_locked(&tx, key_slot, raw_key, &now)?;
+                if let Some(origin) = Self::origin_of_url(&effective_base_url) {
+                    Self::set_setting_locked(&tx, origin_slot, &origin, &now)?;
+                } else {
+                    Self::delete_setting_locked(&tx, origin_slot)?;
+                }
+            } else if let Some(new_origin) = Self::origin_of_url(&effective_base_url) {
+                // If base URL origin changed without supplying a new key, do not re-bind the old key to a new host
+                if let Some(saved_origin) = Self::get_setting_locked(&tx, origin_slot)? {
+                    if saved_origin != new_origin {
+                        Self::delete_setting_locked(&tx, key_slot)?;
+                        Self::delete_setting_locked(&tx, origin_slot)?;
+                    }
+                }
+            }
+        }
+
+        let clean_export_dir = req.export_dir.trim();
+        if !clean_export_dir.is_empty() {
+            Self::set_setting_locked(&tx, "export_dir", clean_export_dir, &now)?;
+        } else {
+            Self::delete_setting_locked(&tx, "export_dir")?;
+        }
+        Self::set_setting_locked(&tx, "export_style", req.export_style.as_str(), &now)?;
+
+        let view = Self::build_settings_view_locked(&tx, default_export_dir)?;
+        tx.commit()?;
+        Ok(view)
+    }
+
+    pub fn resolve_ai_api_key(
+        &self,
+        provider: AiProvider,
+        base_url: &str,
+    ) -> Result<Option<String>, DbError> {
+        let Some((key_slot, origin_slot)) = Self::provider_key_slot(provider) else {
+            return Ok(None);
+        };
+        let Some(target_origin) = Self::origin_of_url(base_url) else {
+            return Ok(None);
+        };
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let Some(saved_key) =
+            Self::get_setting_locked(&conn, key_slot)?.filter(|s| !s.trim().is_empty())
+        else {
+            return Ok(None);
+        };
+        let Some(saved_origin) = Self::get_setting_locked(&conn, origin_slot)? else {
+            return Ok(None);
+        };
+        if saved_origin == target_origin {
+            Ok(Some(saved_key))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn attach_ai_verdict_if_saved(
+        &self,
+        cards: &[MaterialCard],
+        verdict: &str,
+    ) -> Result<usize, DbError> {
+        let now = Utc::now().to_rfc3339();
+        let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let tx = conn.transaction()?;
+        let mut updated = 0usize;
+
+        for card in cards {
+            if let Some(existing_id) = Self::find_existing_id(&tx, &card.url)? {
+                let canon = canonical_url(&card.url);
+                tx.execute(
+                    "UPDATE shelf_items SET ai_verdict = ?1, canonical_url = ?2, updated_at = ?3 WHERE id = ?4",
+                    params![verdict, canon, now, existing_id],
+                )?;
+                updated += 1;
+            }
+        }
+
+        tx.commit()?;
+        Ok(updated)
+    }
+
     fn get_by_id_locked(conn: &Connection, id: &str) -> Result<ShelfItem, DbError> {
         conn.query_row(
             "SELECT id, url, collection, status, notes, ai_verdict, card_json, created_at, updated_at
@@ -1224,5 +1483,133 @@ mod tests {
         let cleared = db.mark_all_findings_seen(Some(&watch.id)).unwrap();
         assert_eq!(cleared, 1);
         assert!(db.list_watch_findings(Some(&watch.id), false).unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_app_settings_per_provider_key_isolation_and_origin_guard() {
+        let db = Database::open_in_memory().unwrap();
+        let default_dir = Path::new("C:\\CrivoDefault");
+
+        let initial = db.get_app_settings(default_dir).unwrap();
+        assert_eq!(initial.ai_provider, AiProvider::None);
+        assert!(!initial.has_api_key);
+        assert_eq!(initial.export_style, ExportStyle::Obsidian);
+
+        // Save Gemini key
+        let saved_gemini = db
+            .save_app_settings(
+                &SaveAppSettingsRequest {
+                    ai_provider: AiProvider::Gemini,
+                    ai_base_url: "https://generativelanguage.googleapis.com".into(),
+                    ai_model: "gemini-2.5-flash".into(),
+                    ai_api_key: Some("AIzaSyTestSecretKey9876".into()),
+                    clear_api_key: false,
+                    export_dir: "C:\\MyVault\\Crivo".into(),
+                    export_style: ExportStyle::Obsidian,
+                },
+                default_dir,
+            )
+            .unwrap();
+        assert!(saved_gemini.has_api_key);
+        assert_ne!(
+            saved_gemini.api_key_mask.as_deref(),
+            Some("AIzaSyTestSecretKey9876")
+        );
+        assert!(saved_gemini
+            .api_key_mask
+            .as_deref()
+            .unwrap_or("")
+            .ends_with("9876"));
+
+        // Origin guard: matches saved Gemini origin, rejects other host and other provider
+        assert_eq!(
+            db.resolve_ai_api_key(
+                AiProvider::Gemini,
+                "https://generativelanguage.googleapis.com/v1beta"
+            )
+            .unwrap()
+            .as_deref(),
+            Some("AIzaSyTestSecretKey9876")
+        );
+        assert!(db
+            .resolve_ai_api_key(AiProvider::Gemini, "https://evil.example.com")
+            .unwrap()
+            .is_none());
+        assert!(db
+            .resolve_ai_api_key(AiProvider::OpenaiCompatible, "https://api.openai.com/v1")
+            .unwrap()
+            .is_none());
+
+        // Switching to Ollama and back to Gemini preserves Gemini key
+        db.save_app_settings(
+            &SaveAppSettingsRequest {
+                ai_provider: AiProvider::Ollama,
+                ai_base_url: "http://localhost:11434".into(),
+                ai_model: "llama3.2".into(),
+                ai_api_key: None,
+                clear_api_key: false,
+                export_dir: "C:\\MyVault\\Crivo".into(),
+                export_style: ExportStyle::Markdown,
+            },
+            default_dir,
+        )
+        .unwrap();
+
+        let back = db
+            .save_app_settings(
+                &SaveAppSettingsRequest {
+                    ai_provider: AiProvider::Gemini,
+                    ai_base_url: "https://generativelanguage.googleapis.com".into(),
+                    ai_model: "gemini-2.5-flash".into(),
+                    ai_api_key: None,
+                    clear_api_key: false,
+                    export_dir: "C:\\MyVault\\Crivo".into(),
+                    export_style: ExportStyle::Markdown,
+                },
+                default_dir,
+            )
+            .unwrap();
+        assert!(back.has_api_key);
+
+        // Explicit clear removes the key
+        let cleared = db
+            .save_app_settings(
+                &SaveAppSettingsRequest {
+                    ai_provider: AiProvider::Gemini,
+                    ai_base_url: "https://generativelanguage.googleapis.com".into(),
+                    ai_model: "gemini-2.5-flash".into(),
+                    ai_api_key: None,
+                    clear_api_key: true,
+                    export_dir: "C:\\MyVault\\Crivo".into(),
+                    export_style: ExportStyle::Markdown,
+                },
+                default_dir,
+            )
+            .unwrap();
+        assert!(!cleared.has_api_key);
+    }
+
+    #[test]
+    fn test_attach_ai_verdict_if_saved_updates_saved_without_inserting_unsaved() {
+        let db = Database::open_in_memory().unwrap();
+        let saved = sample_card("c1", "https://example.com/saved/", "Saved Guide");
+        let unsaved = sample_card("c2", "https://example.com/unsaved", "Unsaved Guide");
+        db.save_material(&saved, "Rust").unwrap();
+
+        let updated = db
+            .attach_ai_verdict_if_saved(
+                &[
+                    sample_card("c1b", "https://example.com/saved#top", "Saved Guide"),
+                    unsaved,
+                ],
+                "Resumo direto da IA",
+            )
+            .unwrap();
+        assert_eq!(updated, 1);
+
+        let all = db.list_shelf(None, None, None).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].collection, "Rust");
+        assert_eq!(all[0].ai_verdict.as_deref(), Some("Resumo direto da IA"));
     }
 }

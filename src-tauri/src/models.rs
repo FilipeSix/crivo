@@ -393,6 +393,183 @@ pub struct WatchRunResult {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AiProvider {
+    None,
+    Ollama,
+    Gemini,
+    OpenaiCompatible,
+}
+
+impl AiProvider {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            AiProvider::None => "none",
+            AiProvider::Ollama => "ollama",
+            AiProvider::Gemini => "gemini",
+            AiProvider::OpenaiCompatible => "openaiCompatible",
+        }
+    }
+
+    pub fn from_db(s: &str) -> Self {
+        match s {
+            "ollama" => AiProvider::Ollama,
+            "gemini" => AiProvider::Gemini,
+            "openaiCompatible" => AiProvider::OpenaiCompatible,
+            _ => AiProvider::None,
+        }
+    }
+
+    pub fn default_base_url(&self) -> &'static str {
+        match self {
+            AiProvider::Ollama => "http://localhost:11434",
+            AiProvider::Gemini => "https://generativelanguage.googleapis.com",
+            AiProvider::OpenaiCompatible => "https://api.openai.com/v1",
+            AiProvider::None => "",
+        }
+    }
+
+    pub fn default_model(&self) -> &'static str {
+        match self {
+            AiProvider::Ollama => "llama3.2",
+            AiProvider::Gemini => "gemini-2.5-flash",
+            AiProvider::OpenaiCompatible => "gpt-4o-mini",
+            AiProvider::None => "",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExportStyle {
+    Obsidian,
+    Markdown,
+}
+
+impl ExportStyle {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ExportStyle::Obsidian => "obsidian",
+            ExportStyle::Markdown => "markdown",
+        }
+    }
+
+    pub fn from_db(s: &str) -> Self {
+        match s {
+            "markdown" => ExportStyle::Markdown,
+            _ => ExportStyle::Obsidian,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AiAnalysisMode {
+    Verdict,
+    Summary,
+    StudyPlan,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettingsView {
+    pub ai_provider: AiProvider,
+    pub ai_base_url: String,
+    pub ai_model: String,
+    pub has_api_key: bool,
+    pub api_key_mask: Option<String>,
+    pub export_dir: String,
+    pub export_style: ExportStyle,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveAppSettingsRequest {
+    pub ai_provider: AiProvider,
+    pub ai_base_url: String,
+    pub ai_model: String,
+    pub ai_api_key: Option<String>,
+    #[serde(default)]
+    pub clear_api_key: bool,
+    pub export_dir: String,
+    pub export_style: ExportStyle,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiConnectionTestResult {
+    pub ok: bool,
+    pub message: String,
+    pub latency_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiAnalysisResult {
+    pub content: String,
+    pub provider: AiProvider,
+    pub model: String,
+    pub mode: AiAnalysisMode,
+    pub elapsed_ms: u64,
+    pub saved_to_shelf: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TrailStage {
+    Fundamentals,
+    Deepening,
+    Practice,
+}
+
+impl TrailStage {
+    pub fn label(&self) -> &'static str {
+        match self {
+            TrailStage::Fundamentals => "Fundamentos",
+            TrailStage::Deepening => "Aprofundamento",
+            TrailStage::Practice => "Prática & Referência",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudyTrailStep {
+    pub order: usize,
+    pub stage: TrailStage,
+    pub stage_label: String,
+    pub shelf_item_id: String,
+    pub title: String,
+    pub format: MaterialFormat,
+    pub score: u8,
+    pub status: ShelfStatus,
+    pub estimated_label: String,
+    pub estimated_minutes: Option<u32>,
+    pub rationale: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudyTrail {
+    pub collection: String,
+    pub total_items: usize,
+    pub completed_items: usize,
+    pub total_estimated_minutes: u32,
+    pub steps: Vec<StudyTrailStep>,
+    pub ai_guidance: Option<String>,
+    pub ai_warning: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportMarkdownResult {
+    pub export_path: String,
+    pub index_file: String,
+    pub files_written: usize,
+    pub collections_exported: usize,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -518,5 +695,47 @@ mod tests {
         let run_json = serde_json::to_string(&run).unwrap();
         assert!(run_json.contains("\"newFindingsCount\":2"));
         assert!(run_json.contains("\"totalApprovedInSearch\":5"));
+    }
+
+    #[test]
+    fn phase3_models_serialize_camel_case() {
+        let view = AppSettingsView {
+            ai_provider: AiProvider::OpenaiCompatible,
+            ai_base_url: "https://api.openai.com/v1".into(),
+            ai_model: "gpt-4o-mini".into(),
+            has_api_key: true,
+            api_key_mask: Some("sk-...9999".into()),
+            export_dir: "C:\\Notas".into(),
+            export_style: ExportStyle::Obsidian,
+        };
+        let json = serde_json::to_string(&view).unwrap();
+        assert!(json.contains("\"aiProvider\":\"openaiCompatible\""));
+        assert!(json.contains("\"hasApiKey\":true"));
+        assert!(json.contains("\"exportStyle\":\"obsidian\""));
+
+        let trail = StudyTrail {
+            collection: "Rust".into(),
+            total_items: 1,
+            completed_items: 0,
+            total_estimated_minutes: 20,
+            steps: vec![StudyTrailStep {
+                order: 1,
+                stage: TrailStage::Fundamentals,
+                stage_label: "Fundamentos".into(),
+                shelf_item_id: "s1".into(),
+                title: "Guia Rust".into(),
+                format: MaterialFormat::Guide,
+                score: 90,
+                status: ShelfStatus::ToStudy,
+                estimated_label: "20 min".into(),
+                estimated_minutes: Some(20),
+                rationale: "Comece pelos fundamentos".into(),
+            }],
+            ai_guidance: None,
+            ai_warning: Some("IA indisponível".into()),
+        };
+        let trail_json = serde_json::to_string(&trail).unwrap();
+        assert!(trail_json.contains("\"totalEstimatedMinutes\":20"));
+        assert!(trail_json.contains("\"aiWarning\":\"IA indisponível\""));
     }
 }
