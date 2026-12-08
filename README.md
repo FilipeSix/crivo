@@ -2,6 +2,14 @@
 
 **Crivo** é um aplicativo desktop local-first (Tauri v2 + Rust + React/TypeScript + SQLite) para descobrir, filtrar, organizar e transformar materiais gratuitos de estudo em um plano real de aprendizagem — sem ruído, sem clickbait e sem depender de serviços pagos.
 
+## Download (Windows & Linux)
+
+Baixe o executável pronto na página de **[Releases](https://github.com/FilipeSix/crivo/releases/latest)**:
+
+- **Windows:** baixe `Crivo_*_x64-setup.exe` (instalador recomendado) ou `.msi` e execute.
+- **Linux (qualquer distribuição):** baixe `Crivo_*_amd64.AppImage`, rode `chmod +x Crivo_*_amd64.AppImage` e execute.
+- **Linux (Ubuntu / Debian / Mint / Pop!_OS):** baixe `Crivo_*_amd64.deb` e instale com `sudo apt install ./Crivo_*_amd64.deb`.
+
 ---
 
 ## Principais Recursos
