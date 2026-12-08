@@ -5,36 +5,50 @@ import { DetailDrawer } from "./components/DetailDrawer";
 import { EstanteView } from "./components/EstanteView";
 import { RadarView } from "./components/RadarView";
 import { Sidebar, type ActiveView } from "./components/Sidebar";
+import { VigiasView } from "./components/VigiasView";
 import { canonicalizeUrl } from "./lib/batchUrls";
 import {
   buildAiPrompt,
   copyToClipboard,
+  createWatch,
   deleteShelfItem,
+  deleteWatch,
   inspectBatch,
   inspectUrl,
   listCollections,
   listShelf,
+  listWatches,
+  listWatchFindings,
+  markAllFindingsSeen,
   onTelemetry,
   openExternalUrl,
+  runDueWatches,
+  runWatch,
   saveAiVerdict,
   saveBatchToShelf,
   saveToShelf,
   searchMaterials,
+  updateFindingStatus,
   updateShelfItem,
+  updateWatch,
 } from "./lib/tauri";
 import type {
   AiPromptBundle,
   BatchInspectRequest,
   BatchSummaryMeta,
   CollectionSummary,
+  CreateWatchRequest,
   DifficultyLevel,
   LanguageFilter,
   MaterialCard,
+  RadarWatch,
   SearchRequest,
   SearchResponse,
   ShelfItem,
   ShelfStatus,
   TelemetryEvent,
+  UpdateWatchRequest,
+  WatchFinding,
 } from "./types/crivo";
 
 export default function App() {
@@ -45,12 +59,18 @@ export default function App() {
   const [events, setEvents] = useState<TelemetryEvent[]>([]);
   const [response, setResponse] = useState<SearchResponse | null>(null);
   const [batchMeta, setBatchMeta] = useState<BatchSummaryMeta | null>(null);
+  const [lastSearchRequest, setLastSearchRequest] =
+    useState<SearchRequest | null>(null);
   const [lastGoal, setLastGoal] = useState("");
   const [drawerGoal, setDrawerGoal] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const [shelfItems, setShelfItems] = useState<ShelfItem[]>([]);
   const [collections, setCollections] = useState<CollectionSummary[]>([]);
+  const [watches, setWatches] = useState<RadarWatch[]>([]);
+  const [watchFindings, setWatchFindings] = useState<WatchFinding[]>([]);
+  const [watchScanning, setWatchScanning] = useState(false);
+  const [runningWatchId, setRunningWatchId] = useState<string | null>(null);
   const [drawerCard, setDrawerCard] = useState<MaterialCard | null>(null);
   const [compareCards, setCompareCards] = useState<MaterialCard[] | undefined>(
     undefined
@@ -111,9 +131,70 @@ export default function App() {
     }
   }, []);
 
+  const refreshWatches = useCallback(async () => {
+    try {
+      const [wList, fList] = await Promise.all([
+        listWatches(),
+        listWatchFindings(null, false),
+      ]);
+      setWatches(wList);
+      setWatchFindings(fList);
+    } catch {
+      // Ignore outside Tauri runtime
+    }
+  }, []);
+
   useEffect(() => {
     void refreshShelf();
-  }, [refreshShelf]);
+    void refreshWatches();
+  }, [refreshShelf, refreshWatches]);
+
+  // Silent overdue watch check on app startup (disabled in unit tests)
+  useEffect(() => {
+    const mode = (import.meta as unknown as { env?: { MODE?: string } }).env
+      ?.MODE;
+    if (mode === "test") return;
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      if (cancelled) return;
+      setWatchScanning(true);
+      try {
+        const results = await runDueWatches(false);
+        if (cancelled) return;
+        const totalNew = results.reduce(
+          (acc, r) => acc + r.newFindingsCount,
+          0
+        );
+        const totalAutoSaved = results.reduce(
+          (acc, r) => acc + r.autoSavedCount,
+          0
+        );
+        if (results.length > 0) {
+          await refreshWatches();
+        }
+        if (totalAutoSaved > 0) {
+          await refreshShelf();
+        }
+        if (totalNew > 0) {
+          showToast(
+            `Vigias encontraram ${totalNew} ${
+              totalNew === 1 ? "novidade" : "novidades"
+            }`
+          );
+        }
+      } catch {
+        // Ignore outside Tauri runtime
+      } finally {
+        if (!cancelled) setWatchScanning(false);
+      }
+    }, 1500);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [refreshShelf, refreshWatches, showToast]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -153,6 +234,8 @@ export default function App() {
         switchView("radar");
       } else if (e.key === "2") {
         switchView("estante");
+      } else if (e.key === "3") {
+        switchView("vigias");
       }
     }
 
@@ -171,10 +254,16 @@ export default function App() {
     return shelfItems.find((i) => canonicalizeUrl(i.url) === key) ?? null;
   }, [drawerCard, shelfItems]);
 
+  const unreadFindingsCount = useMemo(
+    () => watchFindings.filter((f) => f.status === "new").length,
+    [watchFindings]
+  );
+
   async function handleSearch(req: SearchRequest) {
     setLoading(true);
     setError(null);
     setBatchMeta(null);
+    setLastSearchRequest(req);
     setEvents([]);
     setLastGoal(req.mustHave ? `${req.query} (${req.mustHave})` : req.query);
     try {
@@ -196,6 +285,7 @@ export default function App() {
     setLoading(true);
     setError(null);
     setBatchMeta(null);
+    setLastSearchRequest(null);
     setEvents([]);
     setLastGoal(mustHave ?? `Inspeção direta: ${url}`);
     try {
@@ -222,6 +312,7 @@ export default function App() {
     setLoading(true);
     setError(null);
     setBatchMeta(null);
+    setLastSearchRequest(null);
     setEvents([]);
     setLastGoal(req.mustHave ? `Lote: ${req.mustHave}` : "Crivo em lote");
     try {
@@ -273,6 +364,157 @@ export default function App() {
       );
     } catch (err) {
       showToast(`Erro ao salvar lote: ${String(err)}`);
+    }
+  }
+
+  async function handleRunWatch(id: string) {
+    setRunningWatchId(id);
+    setWatchScanning(true);
+    try {
+      const res = await runWatch(id);
+      await refreshWatches();
+      if (res.autoSavedCount > 0) {
+        await refreshShelf();
+      }
+      if (res.error) {
+        showToast(`Vigia "${res.watchLabel}": ${res.error}`);
+      } else if (res.newFindingsCount > 0) {
+        showToast(
+          `"${res.watchLabel}": ${res.newFindingsCount} ${
+            res.newFindingsCount === 1 ? "novidade" : "novidades"
+          }`
+        );
+      } else {
+        showToast(`"${res.watchLabel}": nenhuma novidade nova`);
+      }
+    } catch (err) {
+      showToast(`Erro ao verificar vigia: ${String(err)}`);
+    } finally {
+      setRunningWatchId(null);
+      setWatchScanning(false);
+    }
+  }
+
+  async function handleRunAllWatches() {
+    setWatchScanning(true);
+    try {
+      const results = await runDueWatches(true);
+      await refreshWatches();
+      const totalNew = results.reduce((acc, r) => acc + r.newFindingsCount, 0);
+      const totalAutoSaved = results.reduce(
+        (acc, r) => acc + r.autoSavedCount,
+        0
+      );
+      if (totalAutoSaved > 0) {
+        await refreshShelf();
+      }
+      if (totalNew > 0) {
+        showToast(
+          `Vigias encontraram ${totalNew} ${
+            totalNew === 1 ? "novidade" : "novidades"
+          }`
+        );
+      } else {
+        showToast("Todos os vigias verificados · nenhuma novidade");
+      }
+    } catch (err) {
+      showToast(`Erro ao verificar vigias: ${String(err)}`);
+    } finally {
+      setWatchScanning(false);
+    }
+  }
+
+  async function handleCreateWatchFromSearch(
+    req: SearchRequest,
+    seedUrls: string[]
+  ) {
+    try {
+      await createWatch({
+        label: null,
+        query: req.query,
+        mustHave: req.mustHave,
+        formats: req.formats,
+        language: req.language,
+        level: req.level,
+        minScore: 75,
+        intervalHours: 24,
+        autoSaveCollection: null,
+        seedUrls,
+        markCheckedNow: true,
+      });
+      await refreshWatches();
+      showToast(`Vigia criado para "${req.query}" · verificará a cada 24h`);
+    } catch (err) {
+      showToast(`Erro ao criar vigia: ${String(err)}`);
+    }
+  }
+
+  async function handleCreateWatch(req: CreateWatchRequest) {
+    try {
+      const created = await createWatch(req);
+      await refreshWatches();
+      showToast(`Vigia "${created.label}" criado · buscando novidades...`);
+      await handleRunWatch(created.id);
+    } catch (err) {
+      showToast(`Erro ao criar vigia: ${String(err)}`);
+    }
+  }
+
+  async function handleUpdateWatch(id: string, req: UpdateWatchRequest) {
+    try {
+      await updateWatch(id, req);
+      await refreshWatches();
+      showToast("Vigia atualizado");
+    } catch (err) {
+      showToast(`Erro ao atualizar vigia: ${String(err)}`);
+    }
+  }
+
+  async function handleDeleteWatch(id: string) {
+    try {
+      await deleteWatch(id);
+      await refreshWatches();
+      showToast("Vigia removido");
+    } catch (err) {
+      showToast(`Erro ao remover vigia: ${String(err)}`);
+    }
+  }
+
+  async function handleSaveFindingToShelf(
+    finding: WatchFinding,
+    collection: string
+  ) {
+    const col = collection.trim() || "Gerais";
+    try {
+      await saveToShelf(finding.card, col);
+      await updateFindingStatus(finding.id, "saved");
+      await Promise.all([refreshShelf(), refreshWatches()]);
+      showToast(`Salvo em #${col}`);
+    } catch (err) {
+      showToast(`Erro ao salvar achado: ${String(err)}`);
+    }
+  }
+
+  async function handleDismissFinding(id: string) {
+    try {
+      await updateFindingStatus(id, "dismissed");
+      await refreshWatches();
+    } catch (err) {
+      showToast(`Erro ao dispensar achado: ${String(err)}`);
+    }
+  }
+
+  async function handleMarkAllFindingsSeen(watchId: string | null) {
+    try {
+      const count = await markAllFindingsSeen(watchId);
+      await refreshWatches();
+      if (count > 0) {
+        showToast(
+          `${count} ${count === 1 ? "novidade marcada" : "novidades marcadas"} como vista`
+        );
+      }
+    } catch (err) {
+      showToast(`Erro ao limpar novidades: ${String(err)}`);
     }
   }
 
@@ -355,6 +597,8 @@ export default function App() {
         onSelectView={switchView}
         shelfCount={shelfItems.length}
         scanning={loading}
+        watchUnreadCount={unreadFindingsCount}
+        watchScanning={watchScanning}
         shelfItems={shelfItems}
         collections={collections}
         lastResponse={response}
@@ -377,12 +621,15 @@ export default function App() {
               savedUrls={savedUrls}
               batchMeta={batchMeta}
               collections={collections.map((c) => c.name)}
+              lastSearchRequest={lastSearchRequest}
+              existingWatches={watches}
               drawerOpen={Boolean(drawerCard || (compareCards?.length ?? 0) >= 2)}
               searchInputRef={searchInputRef}
               onSearch={handleSearch}
               onInspectUrl={handleInspectUrl}
               onInspectBatch={handleInspectBatch}
               onSaveBatch={handleSaveBatch}
+              onCreateWatchFromSearch={handleCreateWatchFromSearch}
               onOpenCard={(card) => {
                 setCompareCards(undefined);
                 setDrawerGoal(lastGoal);
@@ -396,7 +643,7 @@ export default function App() {
               }}
               onOpenExternal={(url) => void openExternalUrl(url)}
             />
-          ) : (
+          ) : renderedView === "estante" ? (
             <EstanteView
               items={shelfItems}
               collections={collections}
@@ -409,6 +656,30 @@ export default function App() {
               onStatusChange={(id, st) =>
                 void handleUpdateShelfItem(id, st, null, null)
               }
+              onOpenExternal={(url) => void openExternalUrl(url)}
+            />
+          ) : (
+            <VigiasView
+              watches={watches}
+              findings={watchFindings}
+              collections={collections.map((c) => c.name)}
+              savedUrls={savedUrls}
+              scanning={watchScanning}
+              runningWatchId={runningWatchId}
+              drawerOpen={Boolean(drawerCard || (compareCards?.length ?? 0) >= 2)}
+              onCreateWatch={handleCreateWatch}
+              onUpdateWatch={handleUpdateWatch}
+              onDeleteWatch={handleDeleteWatch}
+              onRunWatch={handleRunWatch}
+              onRunAllWatches={handleRunAllWatches}
+              onSaveFindingToShelf={handleSaveFindingToShelf}
+              onDismissFinding={handleDismissFinding}
+              onMarkAllSeen={handleMarkAllFindingsSeen}
+              onOpenFindingDetail={(finding) => {
+                setCompareCards(undefined);
+                setDrawerGoal(`Vigia: ${finding.watchLabel}`);
+                setDrawerCard(finding.card);
+              }}
               onOpenExternal={(url) => void openExternalUrl(url)}
             />
           )}

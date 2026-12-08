@@ -1,10 +1,12 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import App from "../App";
 import { RadarView } from "../components/RadarView";
 import { Sidebar } from "../components/Sidebar";
 import { VigiasView } from "../components/VigiasView";
 import { canonicalizeUrl } from "../lib/batchUrls";
+import * as tauriApi from "../lib/tauri";
 import type {
   MaterialCard,
   RadarWatch,
@@ -12,6 +14,32 @@ import type {
   SearchResponse,
   WatchFinding,
 } from "../types/crivo";
+
+vi.mock("../lib/tauri", () => ({
+  searchMaterials: vi.fn(),
+  inspectUrl: vi.fn(),
+  inspectBatch: vi.fn(),
+  listShelf: vi.fn().mockResolvedValue([]),
+  listCollections: vi.fn().mockResolvedValue([]),
+  saveToShelf: vi.fn().mockResolvedValue({}),
+  saveBatchToShelf: vi.fn().mockResolvedValue([]),
+  updateShelfItem: vi.fn(),
+  deleteShelfItem: vi.fn(),
+  buildAiPrompt: vi.fn(),
+  saveAiVerdict: vi.fn(),
+  onTelemetry: vi.fn().mockResolvedValue(() => {}),
+  copyToClipboard: vi.fn(),
+  openExternalUrl: vi.fn(),
+  listWatches: vi.fn().mockResolvedValue([]),
+  createWatch: vi.fn(),
+  updateWatch: vi.fn(),
+  deleteWatch: vi.fn().mockResolvedValue(undefined),
+  listWatchFindings: vi.fn().mockResolvedValue([]),
+  updateFindingStatus: vi.fn(),
+  markAllFindingsSeen: vi.fn().mockResolvedValue(0),
+  runWatch: vi.fn(),
+  runDueWatches: vi.fn().mockResolvedValue([]),
+}));
 
 function makeCard(id: string, url: string, title: string, score: number): MaterialCard {
   return {
@@ -381,5 +409,85 @@ describe("VigiasView watch manager & Master-Detail inbox", () => {
       screen.getByRole("button", { name: /marcar todos como vistos/i })
     );
     expect(onMarkAllSeen).toHaveBeenCalledWith("w-1");
+  });
+});
+
+describe("App Radares Vigias integration", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(tauriApi.listShelf).mockResolvedValue([]);
+    vi.mocked(tauriApi.listCollections).mockResolvedValue([]);
+    vi.mocked(tauriApi.listWatches).mockResolvedValue([]);
+    vi.mocked(tauriApi.listWatchFindings).mockResolvedValue([]);
+    vi.mocked(tauriApi.onTelemetry).mockResolvedValue(() => {});
+  });
+
+  it("switches to Vigias with shortcut 3 (ignored while typing), skips auto startup sweep in test mode, and creates+runs a new watch", async () => {
+    const user = userEvent.setup();
+    const createdWatch = makeWatch({
+      id: "w-new",
+      label: "rust async",
+      query: "rust async",
+      newFindingsCount: 1,
+    });
+    const findingCard = makeCard("c9", "https://tokio.rs/new-2026", "Tokio 2026", 90);
+    const finding = makeFinding("f-9", "w-new", "rust async", findingCard);
+
+    vi.mocked(tauriApi.createWatch).mockResolvedValueOnce(createdWatch);
+    vi.mocked(tauriApi.runWatch).mockResolvedValueOnce({
+      watchId: "w-new",
+      watchLabel: "rust async",
+      checkedAt: "2026-12-08T11:50:00Z",
+      newFindingsCount: 1,
+      autoSavedCount: 0,
+      totalApprovedInSearch: 2,
+      error: null,
+    });
+    vi.mocked(tauriApi.updateFindingStatus).mockResolvedValueOnce({
+      ...finding,
+      status: "saved",
+    });
+
+    render(<App />);
+
+    // Typing "3" inside search input must NOT switch away from Radar
+    const mainInput = screen.getByPlaceholderText(/o que você quer aprender/i);
+    await user.type(mainInput, "3");
+    expect(screen.queryByText(/radares vigias/i)).not.toBeInTheDocument();
+    mainInput.blur();
+
+    // Pressing "3" outside inputs switches to ~/vigias
+    await user.keyboard("3");
+    expect(await screen.findByText(/radares vigias/i)).toBeInTheDocument();
+    expect(tauriApi.runDueWatches).not.toHaveBeenCalled();
+
+    // Create a watch via + Novo vigia -> immediately runs runWatch(created.id)
+    vi.mocked(tauriApi.listWatches).mockResolvedValue([createdWatch]);
+    vi.mocked(tauriApi.listWatchFindings).mockResolvedValue([finding]);
+
+    await user.click(screen.getByRole("button", { name: /novo vigia/i }));
+    await user.type(
+      screen.getByPlaceholderText(/ex: rust async tokio/i),
+      "rust async"
+    );
+    await user.click(screen.getByRole("button", { name: /criar vigia/i }));
+
+    await waitFor(() => {
+      expect(tauriApi.createWatch).toHaveBeenCalledTimes(1);
+      expect(tauriApi.runWatch).toHaveBeenCalledWith("w-new");
+    });
+
+    // Finding appears in Master-Detail; saving it calls saveToShelf + updateFindingStatus("saved")
+    expect(
+      await screen.findByRole("heading", { name: "Tokio 2026" })
+    ).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: /salvar na estante/i })
+    );
+
+    await waitFor(() => {
+      expect(tauriApi.saveToShelf).toHaveBeenCalledWith(findingCard, "Gerais");
+      expect(tauriApi.updateFindingStatus).toHaveBeenCalledWith("f-9", "saved");
+    });
   });
 });
