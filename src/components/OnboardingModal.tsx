@@ -8,7 +8,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { useEffect, useState, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 
 export interface OnboardingModalProps {
   open: boolean;
@@ -86,11 +86,26 @@ export function OnboardingModal({
   onOpenGuia,
 }: OnboardingModalProps) {
   const [stepIndex, setStepIndex] = useState(0);
+  const dialogCardRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const backdropPressRef = useRef(false);
 
   useEffect(() => {
-    if (open) {
+    if (!open) {
       setStepIndex(0);
+      backdropPressRef.current = false;
+      return;
     }
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    dialogCardRef.current?.focus();
+
+    return () => {
+      previousFocusRef.current?.focus?.();
+      previousFocusRef.current = null;
+    };
   }, [open]);
 
   useEffect(() => {
@@ -100,7 +115,10 @@ export function OnboardingModal({
       if (e.key === "Escape") {
         e.preventDefault();
         onClose();
-      } else if (e.key === "ArrowRight") {
+        return;
+      }
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === "ArrowRight") {
         e.preventDefault();
         setStepIndex((i) => Math.min(i + 1, TOUR_STEPS.length - 1));
       } else if (e.key === "ArrowLeft") {
@@ -126,11 +144,20 @@ export function OnboardingModal({
       aria-modal="true"
       aria-label="Bem-vindo ao Crivo"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 px-4"
+      onMouseDown={(e) => {
+        backdropPressRef.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        const startedOnBackdrop = backdropPressRef.current;
+        backdropPressRef.current = false;
+        if (startedOnBackdrop && e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[580px] rounded-[12px] border border-[var(--line-strong)] bg-[var(--bg-deep)] text-[var(--fg)] shadow-2xl overflow-hidden">
+      <div
+        ref={dialogCardRef}
+        tabIndex={-1}
+        className="w-full max-w-[580px] max-h-[90vh] flex flex-col rounded-[12px] border border-[var(--line-strong)] bg-[var(--bg-deep)] text-[var(--fg)] shadow-2xl overflow-hidden focus:outline-none"
+      >
         {/* Top bar */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--line)]">
           <div className="flex items-center gap-2.5">
@@ -162,24 +189,29 @@ export function OnboardingModal({
         </div>
 
         {/* Segmented Progress Bar */}
-        <div className="grid grid-cols-4 gap-1.5 px-6 pt-4">
+        <div className="grid grid-cols-4 gap-1.5 px-6 pt-3">
           {TOUR_STEPS.map((s, idx) => (
             <button
               key={s.badge}
               type="button"
               aria-label={`Ir para passo ${idx + 1}: ${s.title}`}
+              aria-current={idx === stepIndex ? "step" : undefined}
               onClick={() => setStepIndex(idx)}
-              className={`h-1 rounded-full transition-colors cursor-pointer ${
-                idx <= stepIndex
-                  ? "bg-[var(--accent)]"
-                  : "bg-[var(--line-strong)] hover:bg-[var(--muted)]"
-              }`}
-            />
+              className="h-5 flex items-center cursor-pointer group"
+            >
+              <span
+                className={`block w-full h-1 rounded-full transition-colors ${
+                  idx <= stepIndex
+                    ? "bg-[var(--accent)]"
+                    : "bg-[var(--line-strong)] group-hover:bg-[var(--muted)]"
+                }`}
+              />
+            </button>
           ))}
         </div>
 
         {/* Step Content */}
-        <div className="px-6 py-5 space-y-4">
+        <div className="px-6 py-4 space-y-4 overflow-y-auto">
           <div className="flex items-start gap-3.5">
             <div className="h-10 w-10 shrink-0 rounded-[10px] border border-[var(--line-strong)] bg-[var(--bg-card)] flex items-center justify-center text-[var(--accent)]">
               <Icon size={18} strokeWidth={1.6} />

@@ -293,7 +293,7 @@ export default function App() {
 
       if (e.key === "Escape") {
         if (onboardingOpen) {
-          handleCloseOnboarding();
+          // OnboardingModal handles its own Escape -> onClose once
           return;
         }
         if (settingsOpen) {
@@ -306,6 +306,7 @@ export default function App() {
       }
 
       if (isTyping || settingsOpen || onboardingOpen) return;
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
 
       if (e.key === "/") {
         e.preventDefault();

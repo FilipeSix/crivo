@@ -135,15 +135,32 @@ describe("OnboardingModal", () => {
 
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(3);
+
+    // Drag starting inside dialog card and releasing on backdrop must NOT close
+    const dialog = screen.getByRole("dialog", { name: /bem-vindo ao crivo/i });
+    const heading = screen.getByText(/descubra sem ruído/i);
+    fireEvent.mouseDown(heading);
+    fireEvent.click(dialog);
+    expect(onClose).toHaveBeenCalledTimes(3);
+
+    // Direct press & click on backdrop closes modal
+    fireEvent.mouseDown(dialog);
+    fireEvent.click(dialog);
+    expect(onClose).toHaveBeenCalledTimes(4);
+
+    // Step indicator carries aria-current="step"
+    expect(
+      screen.getByRole("button", { name: /ir para passo 1/i })
+    ).toHaveAttribute("aria-current", "step");
   });
 });
 
 describe("Sidebar Guia nav item & GuiaView", () => {
-  it("renders Guia 4th tab with shortcut 4 and selects guia on click", async () => {
+  it("renders Guia 4th tab with shortcut 4, positions rail at 120px, and selects guia on click", async () => {
     const user = userEvent.setup();
     const onSelectView = vi.fn();
 
-    render(
+    const { container } = render(
       <Sidebar
         activeView="guia"
         onSelectView={onSelectView}
@@ -155,6 +172,8 @@ describe("Sidebar Guia nav item & GuiaView", () => {
     const guiaBtn = screen.getByRole("button", { name: /guia/i });
     expect(guiaBtn).toBeInTheDocument();
     expect(guiaBtn).toHaveTextContent("4");
+    const rail = container.querySelector(".selection-rail-indicator");
+    expect(rail).toHaveStyle({ transform: "translateY(120px)" });
 
     await user.click(guiaBtn);
     expect(onSelectView).toHaveBeenCalledWith("guia");
@@ -256,13 +275,12 @@ describe("App tutorial & Guia integration", () => {
       await screen.findByText(/guia rápido do crivo/i)
     ).toBeInTheDocument();
 
-    // Reopen tour modal from Guia
-    await user.click(
-      screen.getByRole("button", { name: /rever tour inicial/i })
-    );
-    expect(
-      screen.getByRole("dialog", { name: /bem-vindo ao crivo/i })
-    ).toBeInTheDocument();
+    // Reopen tour modal from Guia — focus moves into dialog card
+    const tourBtn = screen.getByRole("button", { name: /rever tour inicial/i });
+    await user.click(tourBtn);
+    const dialog = screen.getByRole("dialog", { name: /bem-vindo ao crivo/i });
+    expect(dialog).toBeInTheDocument();
+    expect(dialog.contains(document.activeElement)).toBe(true);
 
     // Pressing '2' while tour modal is open must NOT switch to Estante
     fireEvent.keyDown(window, { key: "2" });
