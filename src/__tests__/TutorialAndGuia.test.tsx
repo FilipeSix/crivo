@@ -1,7 +1,9 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { GuiaView } from "../components/GuiaView";
 import { OnboardingModal } from "../components/OnboardingModal";
+import { Sidebar } from "../components/Sidebar";
 import {
   hasSeenOnboarding,
   markOnboardingSeen,
@@ -114,5 +116,77 @@ describe("OnboardingModal", () => {
 
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("Sidebar Guia nav item & GuiaView", () => {
+  it("renders Guia 4th tab with shortcut 4 and selects guia on click", async () => {
+    const user = userEvent.setup();
+    const onSelectView = vi.fn();
+
+    render(
+      <Sidebar
+        activeView="guia"
+        onSelectView={onSelectView}
+        shelfCount={0}
+        scanning={false}
+      />
+    );
+
+    const guiaBtn = screen.getByRole("button", { name: /guia/i });
+    expect(guiaBtn).toBeInTheDocument();
+    expect(guiaBtn).toHaveTextContent("4");
+
+    await user.click(guiaBtn);
+    expect(onSelectView).toHaveBeenCalledWith("guia");
+  });
+
+  it("renders GuiaView workflow strip, 5 feature cards, shortcuts, and invokes action buttons", async () => {
+    const user = userEvent.setup();
+    const onStartTour = vi.fn();
+    const onGoToRadar = vi.fn();
+    const onTrySampleSearch = vi.fn();
+    const onGoToEstante = vi.fn();
+    const onGoToVigias = vi.fn();
+    const onOpenSettings = vi.fn();
+
+    render(
+      <GuiaView
+        aiConfigured={false}
+        onStartTour={onStartTour}
+        onGoToRadar={onGoToRadar}
+        onTrySampleSearch={onTrySampleSearch}
+        onGoToEstante={onGoToEstante}
+        onGoToVigias={onGoToVigias}
+        onOpenSettings={onOpenSettings}
+      />
+    );
+
+    expect(screen.getByText(/guia rápido do crivo/i)).toBeInTheDocument();
+    expect(screen.getByText(/atalhos de teclado/i)).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: /rever tour inicial/i })
+    );
+    expect(onStartTour).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: /ir para o radar/i }));
+    expect(onGoToRadar).toHaveBeenCalledWith(true);
+
+    await user.click(
+      screen.getByRole("button", { name: /testar busca exemplo/i })
+    );
+    expect(onTrySampleSearch).toHaveBeenCalledTimes(1);
+
+    await user.click(
+      screen.getByRole("button", { name: /configurar ia/i })
+    );
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: /ir para estante/i }));
+    expect(onGoToEstante).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: /ir para vigias/i }));
+    expect(onGoToVigias).toHaveBeenCalledTimes(1);
   });
 });

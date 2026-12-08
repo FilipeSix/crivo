@@ -1,4 +1,10 @@
-import { Bookmark, Compass, Radio, SlidersHorizontal } from "lucide-react";
+import {
+  Bookmark,
+  BookOpen,
+  Compass,
+  Radio,
+  SlidersHorizontal,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import type {
   AiProvider,
@@ -10,7 +16,7 @@ import type {
 import { AsciiBar } from "./AsciiBar";
 import { HarpySidebarIcon } from "./HarpyIcons";
 
-export type ActiveView = "radar" | "estante" | "vigias";
+export type ActiveView = "radar" | "estante" | "vigias" | "guia";
 
 interface SidebarProps {
   activeView: ActiveView;
@@ -67,7 +73,13 @@ export function Sidebar({
   }, [scanning, watchScanning]);
 
   const navRailY =
-    activeView === "radar" ? 0 : activeView === "estante" ? 40 : 80;
+    activeView === "radar"
+      ? 0
+      : activeView === "estante"
+        ? 40
+        : activeView === "vigias"
+          ? 80
+          : 120;
   const doneCount = shelfItems.filter((i) => i.status === "done").length;
   const studyingCount = shelfItems.filter((i) => i.status === "studying").length;
   const toStudyCount = Math.max(0, shelfItems.length - doneCount - studyingCount);
@@ -216,6 +228,30 @@ export function Sidebar({
                 )}
                 <kbd className="keycap">3</kbd>
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSelectView("guia")}
+              className={`w-full h-9 flex items-center justify-between px-2.5 rounded-[8px] text-left text-[14px] transition-colors cursor-pointer ${
+                activeView === "guia"
+                  ? "bg-[var(--bg-raised)] text-[var(--fg)] font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                  : "text-[var(--dim)] hover:bg-[rgba(242,239,233,0.04)] hover:text-[var(--fg)]"
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <BookOpen
+                  size={16}
+                  strokeWidth={1.5}
+                  className={
+                    activeView === "guia"
+                      ? "text-[var(--accent)]"
+                      : "text-[var(--muted)]"
+                  }
+                />
+                <span>Guia</span>
+              </span>
+              <kbd className="keycap">4</kbd>
             </button>
           </nav>
         </div>
