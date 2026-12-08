@@ -3,20 +3,27 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type {
+  AiAnalysisMode,
+  AiAnalysisResult,
+  AiConnectionTestResult,
   AiPromptBundle,
+  AppSettingsView,
   BatchInspectRequest,
   BatchInspectResponse,
   CollectionSummary,
   CreateWatchRequest,
   DifficultyLevel,
+  ExportMarkdownResult,
   FindingStatus,
   LanguageFilter,
   MaterialCard,
   RadarWatch,
+  SaveAppSettingsRequest,
   SearchRequest,
   SearchResponse,
   ShelfItem,
   ShelfStatus,
+  StudyTrail,
   TelemetryEvent,
   UpdateWatchRequest,
   WatchFinding,
@@ -97,9 +104,13 @@ export async function deleteShelfItem(id: string): Promise<void> {
 
 export async function buildAiPrompt(
   goal: string,
-  cards: MaterialCard[]
+  cards: MaterialCard[],
+  mode?: AiAnalysisMode
 ): Promise<AiPromptBundle> {
-  return invoke<AiPromptBundle>("build_ai_prompt", { goal, cards });
+  return invoke<AiPromptBundle>(
+    "build_ai_prompt",
+    mode ? { goal, cards, mode } : { goal, cards }
+  );
 }
 
 export async function saveAiVerdict(
@@ -107,6 +118,55 @@ export async function saveAiVerdict(
   verdict: string
 ): Promise<ShelfItem[]> {
   return invoke<ShelfItem[]>("save_ai_verdict", { cards, verdict });
+}
+
+export async function getAppSettings(): Promise<AppSettingsView> {
+  return invoke<AppSettingsView>("get_app_settings");
+}
+
+export async function saveAppSettings(
+  request: SaveAppSettingsRequest
+): Promise<AppSettingsView> {
+  return invoke<AppSettingsView>("save_app_settings", { request });
+}
+
+export async function testAiConnection(
+  request: SaveAppSettingsRequest | null = null
+): Promise<AiConnectionTestResult> {
+  return invoke<AiConnectionTestResult>("test_ai_connection", { request });
+}
+
+export async function analyzeWithAi(
+  goal: string,
+  cards: MaterialCard[],
+  mode: AiAnalysisMode,
+  autoSaveVerdict = true
+): Promise<AiAnalysisResult> {
+  return invoke<AiAnalysisResult>("analyze_with_ai", {
+    goal,
+    cards,
+    mode,
+    autoSaveVerdict,
+  });
+}
+
+export async function buildStudyTrail(
+  collection: string | null = null,
+  useAi = false
+): Promise<StudyTrail> {
+  return invoke<StudyTrail>("build_study_trail", { collection, useAi });
+}
+
+export async function exportShelfMarkdown(
+  collection: string | null = null
+): Promise<ExportMarkdownResult> {
+  return invoke<ExportMarkdownResult>("export_shelf_markdown", { collection });
+}
+
+export async function openExportFolder(
+  path: string | null = null
+): Promise<void> {
+  return invoke<void>("open_export_folder", { path });
 }
 
 export async function listWatches(): Promise<RadarWatch[]> {

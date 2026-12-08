@@ -195,3 +195,75 @@ export interface WatchRunResult {
   totalApprovedInSearch: number;
   error: string | null;
 }
+
+export type AiProvider = "none" | "ollama" | "gemini" | "openaiCompatible";
+export type ExportStyle = "obsidian" | "markdown";
+export type AiAnalysisMode = "verdict" | "summary" | "studyPlan";
+
+export interface AppSettingsView {
+  aiProvider: AiProvider;
+  aiBaseUrl: string;
+  aiModel: string;
+  hasApiKey: boolean;
+  apiKeyMask: string | null;
+  exportDir: string;
+  exportStyle: ExportStyle;
+}
+
+export interface SaveAppSettingsRequest {
+  aiProvider: AiProvider;
+  aiBaseUrl: string;
+  aiModel: string;
+  aiApiKey?: string | null;
+  clearApiKey?: boolean;
+  exportDir: string;
+  exportStyle: ExportStyle;
+}
+
+export interface AiConnectionTestResult {
+  ok: boolean;
+  message: string;
+  latencyMs: number;
+}
+
+export interface AiAnalysisResult {
+  content: string;
+  mode: AiAnalysisMode;
+  provider: AiProvider;
+  model: string;
+  elapsedMs: number;
+  savedToShelf: boolean;
+}
+
+export type TrailStage = "fundamentals" | "deepening" | "practice";
+
+export interface StudyTrailStep {
+  order: number;
+  stage: TrailStage;
+  shelfItemId: string;
+  title: string;
+  url: string;
+  format: MaterialFormat;
+  language: string;
+  estimatedLabel: string;
+  estimatedMinutes: number | null;
+  status: ShelfStatus;
+  score: number;
+  rationale: string;
+}
+
+export interface StudyTrail {
+  collectionLabel: string;
+  totalItems: number;
+  totalEstimatedMinutes: number;
+  steps: StudyTrailStep[];
+  aiGuidance: string | null;
+  aiWarning: string | null;
+}
+
+export interface ExportMarkdownResult {
+  outputDir: string;
+  filesWritten: number;
+  indexPath: string;
+  style: ExportStyle;
+}

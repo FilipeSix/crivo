@@ -1,6 +1,7 @@
-import { Bookmark, Compass, Radio } from "lucide-react";
+import { Bookmark, Compass, Radio, SlidersHorizontal } from "lucide-react";
 import { useEffect, useState } from "react";
 import type {
+  AiProvider,
   CollectionSummary,
   SearchResponse,
   ShelfItem,
@@ -22,6 +23,8 @@ interface SidebarProps {
   collections?: CollectionSummary[];
   lastResponse?: SearchResponse | null;
   telemetryEvents?: TelemetryEvent[];
+  aiProvider?: AiProvider;
+  onOpenSettings?: () => void;
 }
 
 const BRAILLE = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -46,6 +49,8 @@ export function Sidebar({
   collections = [],
   lastResponse = null,
   telemetryEvents = [],
+  aiProvider = "none",
+  onOpenSettings,
 }: SidebarProps) {
   const [spinFrame, setSpinFrame] = useState(0);
 
@@ -332,8 +337,39 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Crisp Keycaps Shortcuts Footer */}
-      <div className="px-4 py-4 border-t border-[var(--line)]">
+      {/* Crisp Keycaps Shortcuts & Settings Footer */}
+      <div className="px-4 py-3.5 border-t border-[var(--line)] space-y-3">
+        {onOpenSettings && (
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            aria-label="Configurações"
+            className="w-full h-8 px-2.5 rounded-[8px] border border-[var(--line)] bg-[var(--bg-card)] hover:border-[var(--line-strong)] hover:bg-[var(--bg-raised)] flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2 text-[12px] text-[var(--dim)]">
+              <SlidersHorizontal
+                size={13}
+                strokeWidth={1.6}
+                className={
+                  aiProvider !== "none"
+                    ? "text-[var(--accent)]"
+                    : "text-[var(--muted)]"
+                }
+              />
+              <span>Configurações</span>
+            </span>
+            <span className="font-mono-tui text-[10px] text-[var(--muted)] truncate">
+              {aiProvider === "ollama"
+                ? "IA: Ollama"
+                : aiProvider === "gemini"
+                  ? "IA: Gemini"
+                  : aiProvider === "openaiCompatible"
+                    ? "IA: API"
+                    : "IA: copiar prompt"}
+            </span>
+          </button>
+        )}
+
         <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-[12px] text-[var(--muted)]">
           <div className="flex items-center gap-2 whitespace-nowrap">
             <kbd className="keycap">/</kbd>
