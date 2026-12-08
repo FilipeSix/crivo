@@ -38,7 +38,7 @@ const BASE_SETTINGS: AppSettingsView = {
   aiModel: "",
   hasApiKey: false,
   apiKeyMask: null,
-  exportDir: "C:\\Users\\Filipe\\Documents\\Crivo-Notas",
+  exportDir: "C:\\Users\\demo\\Documents\\Crivo-Notas",
   exportStyle: "obsidian",
 };
 
@@ -539,8 +539,8 @@ describe("EstanteView study trail & Markdown export", () => {
     };
 
     const exportResult: ExportMarkdownResult = {
-      exportPath: "C:\\Users\\Filipe\\Documents\\Crivo-Notas\\Rust",
-      indexFile: "C:\\Users\\Filipe\\Documents\\Crivo-Notas\\Rust\\_Índice.md",
+      exportPath: "C:\\Users\\demo\\Documents\\Crivo-Notas\\Rust",
+      indexFile: "C:\\Users\\demo\\Documents\\Crivo-Notas\\Rust\\_Índice.md",
       filesWritten: 3,
       collectionsExported: 1,
       style: "obsidian",
@@ -654,8 +654,8 @@ describe("App Phase 3 Study Bridge integration", () => {
           });
         case "export_shelf_markdown":
           return Promise.resolve({
-            exportPath: "C:\\Users\\Filipe\\Documents\\Crivo-Notas",
-            indexFile: "C:\\Users\\Filipe\\Documents\\Crivo-Notas\\_Índice Estante.md",
+            exportPath: "C:\\Users\\demo\\Documents\\Crivo-Notas",
+            indexFile: "C:\\Users\\demo\\Documents\\Crivo-Notas\\_Índice Estante.md",
             filesWritten: 2,
             collectionsExported: 1,
             style: "obsidian",
@@ -716,7 +716,7 @@ describe("App Phase 3 Study Bridge integration", () => {
       await screen.findByRole("button", { name: /abrir pasta/i })
     );
     expect(invokeMock).toHaveBeenCalledWith("open_export_folder", {
-      path: "C:\\Users\\Filipe\\Documents\\Crivo-Notas",
+      path: "C:\\Users\\demo\\Documents\\Crivo-Notas",
     });
   });
 });
