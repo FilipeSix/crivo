@@ -3,11 +3,13 @@ pub mod ai_client;
 pub mod batch;
 pub mod commands;
 pub mod db;
+pub mod exporter;
 pub mod models;
 pub mod query;
 pub mod scoring;
 pub mod sources;
 pub mod text;
+pub mod trail;
 
 use std::time::Duration;
 use tauri::Manager;
