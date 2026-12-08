@@ -1,4 +1,5 @@
 pub mod ai_bridge;
+pub mod ai_client;
 pub mod batch;
 pub mod commands;
 pub mod db;
