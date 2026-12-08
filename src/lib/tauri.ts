@@ -7,14 +7,20 @@ import type {
   BatchInspectRequest,
   BatchInspectResponse,
   CollectionSummary,
+  CreateWatchRequest,
   DifficultyLevel,
+  FindingStatus,
   LanguageFilter,
   MaterialCard,
+  RadarWatch,
   SearchRequest,
   SearchResponse,
   ShelfItem,
   ShelfStatus,
   TelemetryEvent,
+  UpdateWatchRequest,
+  WatchFinding,
+  WatchRunResult,
 } from "../types/crivo";
 
 function isTauriRuntime(): boolean {
@@ -101,6 +107,60 @@ export async function saveAiVerdict(
   verdict: string
 ): Promise<ShelfItem[]> {
   return invoke<ShelfItem[]>("save_ai_verdict", { cards, verdict });
+}
+
+export async function listWatches(): Promise<RadarWatch[]> {
+  return invoke<RadarWatch[]>("list_watches");
+}
+
+export async function createWatch(
+  request: CreateWatchRequest
+): Promise<RadarWatch> {
+  return invoke<RadarWatch>("create_watch", { request });
+}
+
+export async function updateWatch(
+  id: string,
+  request: UpdateWatchRequest
+): Promise<RadarWatch> {
+  return invoke<RadarWatch>("update_watch", { id, request });
+}
+
+export async function deleteWatch(id: string): Promise<void> {
+  return invoke<void>("delete_watch", { id });
+}
+
+export async function listWatchFindings(
+  watchId: string | null = null,
+  includeDismissed = false
+): Promise<WatchFinding[]> {
+  return invoke<WatchFinding[]>("list_watch_findings", {
+    watchId,
+    includeDismissed,
+  });
+}
+
+export async function updateFindingStatus(
+  id: string,
+  status: FindingStatus
+): Promise<WatchFinding> {
+  return invoke<WatchFinding>("update_finding_status", { id, status });
+}
+
+export async function markAllFindingsSeen(
+  watchId: string | null = null
+): Promise<number> {
+  return invoke<number>("mark_all_findings_seen", { watchId });
+}
+
+export async function runWatch(id: string): Promise<WatchRunResult> {
+  return invoke<WatchRunResult>("run_watch", { id });
+}
+
+export async function runDueWatches(
+  forceAll = false
+): Promise<WatchRunResult[]> {
+  return invoke<WatchRunResult[]>("run_due_watches", { forceAll });
 }
 
 export async function onTelemetry(

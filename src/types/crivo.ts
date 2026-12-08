@@ -129,3 +129,69 @@ export interface BatchSummaryMeta {
   autoSaveCollection: string | null;
   suggestedCollection: string;
 }
+
+export type FindingStatus = "new" | "saved" | "dismissed";
+
+export interface RadarWatch {
+  id: string;
+  label: string;
+  query: string;
+  mustHave: string | null;
+  formats: MaterialFormat[];
+  language: LanguageFilter;
+  level: DifficultyLevel;
+  minScore: number;
+  intervalHours: number;
+  autoSaveCollection: string | null;
+  enabled: boolean;
+  lastCheckedAt: string | null;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+  newFindingsCount: number;
+  totalSeenCount: number;
+}
+
+export interface WatchFinding {
+  id: string;
+  watchId: string;
+  watchLabel: string;
+  url: string;
+  status: FindingStatus;
+  foundAt: string;
+  card: MaterialCard;
+  autoSavedCollection: string | null;
+}
+
+export interface CreateWatchRequest {
+  label: string | null;
+  query: string;
+  mustHave: string | null;
+  formats: MaterialFormat[];
+  language: LanguageFilter;
+  level: DifficultyLevel;
+  minScore: number;
+  intervalHours: number;
+  autoSaveCollection: string | null;
+  seedUrls: string[];
+  markCheckedNow: boolean;
+}
+
+export interface UpdateWatchRequest {
+  label?: string | null;
+  minScore?: number | null;
+  intervalHours?: number | null;
+  autoSaveCollection?: string | null;
+  clearAutoSave?: boolean;
+  enabled?: boolean | null;
+}
+
+export interface WatchRunResult {
+  watchId: string;
+  watchLabel: string;
+  checkedAt: string | null;
+  newFindingsCount: number;
+  autoSavedCount: number;
+  totalApprovedInSearch: number;
+  error: string | null;
+}

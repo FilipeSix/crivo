@@ -8,6 +8,7 @@ import {
   ChevronRight,
   ExternalLink,
   Layers,
+  Radio,
   ScanSearch,
   Sparkles,
 } from "lucide-react";
@@ -27,6 +28,7 @@ import type {
   LanguageFilter,
   MaterialCard as MaterialCardModel,
   MaterialFormat,
+  RadarWatch,
   SearchRequest,
   SearchResponse,
   TelemetryEvent,
@@ -34,7 +36,7 @@ import type {
 import { AsciiBar } from "./AsciiBar";
 import { ScoreRing } from "./AsciiRadar";
 import { BoxFrame } from "./BoxFrame";
-import { SearchBar } from "./SearchBar";
+import { isDirectUrl, SearchBar } from "./SearchBar";
 import { TelemetryConsole } from "./TelemetryConsole";
 
 interface RadarViewProps {
@@ -45,6 +47,8 @@ interface RadarViewProps {
   savedUrls: Set<string>;
   batchMeta?: BatchSummaryMeta | null;
   collections?: string[];
+  lastSearchRequest?: SearchRequest | null;
+  existingWatches?: RadarWatch[];
   drawerOpen?: boolean;
   searchInputRef?: RefObject<HTMLInputElement | null>;
   onSearch: (req: SearchRequest) => void;
@@ -58,6 +62,10 @@ interface RadarViewProps {
   onSaveBatch?: (
     cards: MaterialCardModel[],
     collection: string
+  ) => Promise<void> | void;
+  onCreateWatchFromSearch?: (
+    req: SearchRequest,
+    seedUrls: string[]
   ) => Promise<void> | void;
   onOpenCard: (card: MaterialCardModel) => void;
   onSaveCard: (card: MaterialCardModel) => void;
@@ -106,12 +114,15 @@ export function RadarView({
   savedUrls,
   batchMeta = null,
   collections = [],
+  lastSearchRequest = null,
+  existingWatches = [],
   drawerOpen = false,
   searchInputRef,
   onSearch,
   onInspectUrl,
   onInspectBatch,
   onSaveBatch,
+  onCreateWatchFromSearch,
   onOpenCard,
   onSaveCard,
   onCompareWithAi,
@@ -124,6 +135,7 @@ export function RadarView({
   const [railOffsetY, setRailOffsetY] = useState(0);
   const [bulkCollection, setBulkCollection] = useState("Gerais");
   const [savingBulk, setSavingBulk] = useState(false);
+  const [creatingWatch, setCreatingWatch] = useState(false);
   const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   const approved = response?.approved ?? [];
@@ -158,6 +170,49 @@ export function RadarView({
   }
 
   const unsavedApproved = approved.filter((c) => !isCardSaved(c));
+
+  const canWatchCurrentSearch =
+    Boolean(response) &&
+    Boolean(lastSearchRequest) &&
+    Boolean(onCreateWatchFromSearch) &&
+    !batchMeta &&
+    !isDirectUrl(response?.query ?? "");
+
+  const isAlreadyWatched =
+    canWatchCurrentSearch && lastSearchRequest
+      ? existingWatches.some(
+          (w) =>
+            w.query.trim().toLowerCase() ===
+              lastSearchRequest.query.trim().toLowerCase() &&
+            (w.mustHave?.trim().toLowerCase() ?? "") ===
+              (lastSearchRequest.mustHave?.trim().toLowerCase() ?? "") &&
+            w.language === lastSearchRequest.language &&
+            w.level === lastSearchRequest.level
+        )
+      : false;
+
+  async function handleCreateWatchClick() {
+    if (
+      !canWatchCurrentSearch ||
+      !lastSearchRequest ||
+      !onCreateWatchFromSearch ||
+      !response ||
+      isAlreadyWatched ||
+      creatingWatch
+    ) {
+      return;
+    }
+    setCreatingWatch(true);
+    try {
+      const seedUrls = [
+        ...response.approved.map((c) => c.url),
+        ...response.discarded.map((d) => d.url),
+      ];
+      await onCreateWatchFromSearch(lastSearchRequest, seedUrls);
+    } finally {
+      setCreatingWatch(false);
+    }
+  }
 
   async function handleBulkSave() {
     if (!onSaveBatch || savingBulk || unsavedApproved.length === 0) return;
@@ -545,10 +600,33 @@ export function RadarView({
               {/* LEFT: Ranked fzf-style List */}
               <div data-protect-rect className="min-w-0">
                 <div className="surface-panel rounded-[12px] overflow-hidden">
-                  <div className="flex items-center justify-between gap-4 px-5 py-3 border-b border-[var(--line)] bg-[rgba(255,255,255,0.015)]">
-                    <span className="font-mono-tui text-[12px] text-[var(--dim)] tabular-nums">
-                      ~/resultados ({approved.length})
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 border-b border-[var(--line)] bg-[rgba(255,255,255,0.015)]">
+                    <div className="flex items-center gap-3">
+                      <span className="font-mono-tui text-[12px] text-[var(--dim)] tabular-nums">
+                        ~/resultados ({approved.length})
+                      </span>
+                      {canWatchCurrentSearch && (
+                        <button
+                          type="button"
+                          disabled={isAlreadyWatched || creatingWatch}
+                          onClick={() => void handleCreateWatchClick()}
+                          className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[6px] text-[12px] transition-colors ${
+                            isAlreadyWatched
+                              ? "bg-[var(--accent-soft)] text-[var(--accent)] cursor-default"
+                              : "btn-secondary"
+                          }`}
+                        >
+                          <Radio size={13} strokeWidth={1.5} />
+                          <span>
+                            {isAlreadyWatched
+                              ? "✓ Vigiado"
+                              : creatingWatch
+                                ? "Criando..."
+                                : "Vigiar tema"}
+                          </span>
+                        </button>
+                      )}
+                    </div>
                     <span className="hidden sm:inline-flex items-center gap-3 text-[12px] text-[var(--muted)]">
                       <span className="inline-flex items-center gap-1">
                         <kbd className="keycap">j</kbd>

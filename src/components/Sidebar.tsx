@@ -1,4 +1,4 @@
-import { Bookmark, Compass } from "lucide-react";
+import { Bookmark, Compass, Radio } from "lucide-react";
 import { useEffect, useState } from "react";
 import type {
   CollectionSummary,
@@ -9,13 +9,15 @@ import type {
 import { AsciiBar } from "./AsciiBar";
 import { HarpySidebarIcon } from "./HarpyIcons";
 
-export type ActiveView = "radar" | "estante";
+export type ActiveView = "radar" | "estante" | "vigias";
 
 interface SidebarProps {
   activeView: ActiveView;
   onSelectView: (view: ActiveView) => void;
   shelfCount: number;
   scanning: boolean;
+  watchUnreadCount?: number;
+  watchScanning?: boolean;
   shelfItems?: ShelfItem[];
   collections?: CollectionSummary[];
   lastResponse?: SearchResponse | null;
@@ -38,6 +40,8 @@ export function Sidebar({
   onSelectView,
   shelfCount,
   scanning,
+  watchUnreadCount = 0,
+  watchScanning = false,
   shelfItems = [],
   collections = [],
   lastResponse = null,
@@ -46,7 +50,7 @@ export function Sidebar({
   const [spinFrame, setSpinFrame] = useState(0);
 
   useEffect(() => {
-    if (!scanning) return;
+    if (!scanning && !watchScanning) return;
     const reduced =
       typeof window !== "undefined" &&
       typeof window.matchMedia === "function" &&
@@ -55,9 +59,10 @@ export function Sidebar({
 
     const id = window.setInterval(() => setSpinFrame((f) => f + 1), 90);
     return () => window.clearInterval(id);
-  }, [scanning]);
+  }, [scanning, watchScanning]);
 
-  const navRailY = activeView === "radar" ? 0 : 40;
+  const navRailY =
+    activeView === "radar" ? 0 : activeView === "estante" ? 40 : 80;
   const doneCount = shelfItems.filter((i) => i.status === "done").length;
   const studyingCount = shelfItems.filter((i) => i.status === "studying").length;
   const toStudyCount = Math.max(0, shelfItems.length - doneCount - studyingCount);
@@ -165,6 +170,46 @@ export function Sidebar({
                   </span>
                 )}
                 <kbd className="keycap">2</kbd>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSelectView("vigias")}
+              className={`w-full h-9 flex items-center justify-between px-2.5 rounded-[8px] text-left text-[14px] transition-colors cursor-pointer ${
+                activeView === "vigias"
+                  ? "bg-[var(--bg-raised)] text-[var(--fg)] font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                  : "text-[var(--dim)] hover:bg-[rgba(242,239,233,0.04)] hover:text-[var(--fg)]"
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Radio
+                  size={16}
+                  strokeWidth={1.5}
+                  className={
+                    activeView === "vigias"
+                      ? "text-[var(--accent)]"
+                      : "text-[var(--muted)]"
+                  }
+                />
+                <span>Vigias</span>
+              </span>
+              <span className="flex items-center gap-2">
+                {watchScanning ? (
+                  <span
+                    aria-label="Verificando vigias"
+                    className="font-mono-tui text-[12px] text-[var(--accent)]"
+                  >
+                    {BRAILLE[spinFrame % BRAILLE.length]}
+                  </span>
+                ) : (
+                  watchUnreadCount > 0 && (
+                    <span className="font-mono-tui text-[12px] text-[var(--accent)] tabular-nums">
+                      {watchUnreadCount}
+                    </span>
+                  )
+                )}
+                <kbd className="keycap">3</kbd>
               </span>
             </button>
           </nav>
