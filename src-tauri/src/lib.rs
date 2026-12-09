@@ -6,6 +6,7 @@ pub mod db;
 pub mod exporter;
 pub mod models;
 pub mod query;
+pub mod repo_dissector;
 pub mod scoring;
 pub mod sources;
 pub mod text;

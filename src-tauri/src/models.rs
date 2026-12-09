@@ -583,6 +583,81 @@ pub struct ExportMarkdownResult {
     pub style: ExportStyle,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RepoSourceKind {
+    Local,
+    Github,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReadingPhase {
+    Entry,
+    Data,
+    Core,
+    Feature,
+}
+
+impl ReadingPhase {
+    pub fn label(&self) -> &'static str {
+        match self {
+            ReadingPhase::Entry => "Entrada",
+            ReadingPhase::Data => "Dados",
+            ReadingPhase::Core => "Núcleo",
+            ReadingPhase::Feature => "Fluxos",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoModuleSummary {
+    pub path: String,
+    pub file_count: usize,
+    pub loc: Option<usize>,
+    pub primary_language: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoReadingStep {
+    pub order: usize,
+    pub phase: ReadingPhase,
+    pub phase_label: String,
+    pub path: String,
+    pub language: String,
+    pub loc: usize,
+    pub in_degree: usize,
+    pub out_degree: usize,
+    pub importance_score: u8,
+    pub key_symbols: Vec<String>,
+    pub imports: Vec<String>,
+    pub imported_by: Vec<String>,
+    pub why_read: String,
+    pub preview_lines: String,
+    pub source_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoDissection {
+    pub name: String,
+    pub source_kind: RepoSourceKind,
+    pub source_label: String,
+    pub description: Option<String>,
+    pub stack: Vec<String>,
+    pub total_source_files: usize,
+    pub analyzed_files: usize,
+    pub test_files_count: usize,
+    pub total_loc: usize,
+    pub is_partial_analysis: bool,
+    pub modules: Vec<RepoModuleSummary>,
+    pub reading_order: Vec<RepoReadingStep>,
+    pub warnings: Vec<String>,
+    pub elapsed_ms: u64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -751,5 +826,54 @@ mod tests {
         let trail_json = serde_json::to_string(&trail).unwrap();
         assert!(trail_json.contains("\"totalEstimatedMinutes\":20"));
         assert!(trail_json.contains("\"aiWarning\":\"IA indisponível\""));
+    }
+
+    #[test]
+    fn repo_dissector_models_serialize_camel_case() {
+        let dissection = RepoDissection {
+            name: "crivo".into(),
+            source_kind: RepoSourceKind::Local,
+            source_label: "D:\\crivo".into(),
+            description: Some("Study radar".into()),
+            stack: vec!["Rust".into(), "React".into()],
+            total_source_files: 12,
+            analyzed_files: 12,
+            test_files_count: 2,
+            total_loc: 1400,
+            is_partial_analysis: false,
+            modules: vec![RepoModuleSummary {
+                path: "src".into(),
+                file_count: 10,
+                loc: Some(1200),
+                primary_language: "Rust".into(),
+            }],
+            reading_order: vec![RepoReadingStep {
+                order: 1,
+                phase: ReadingPhase::Entry,
+                phase_label: "Entrada".into(),
+                path: "src/main.rs".into(),
+                language: "Rust".into(),
+                loc: 80,
+                in_degree: 0,
+                out_degree: 3,
+                importance_score: 88,
+                key_symbols: vec!["fn main".into()],
+                imports: vec!["src/engine.rs".into()],
+                imported_by: vec![],
+                why_read: "Ponto de entrada".into(),
+                preview_lines: "fn main() {}".into(),
+                source_url: None,
+            }],
+            warnings: vec![],
+            elapsed_ms: 15,
+        };
+        let json = serde_json::to_string(&dissection).unwrap();
+        assert!(json.contains("\"sourceKind\":\"local\""));
+        assert!(json.contains("\"isPartialAnalysis\":false"));
+        assert!(json.contains("\"readingOrder\":["));
+        assert!(json.contains("\"phaseLabel\":\"Entrada\""));
+        assert!(json.contains("\"keySymbols\":[\"fn main\"]"));
+        assert!(json.contains("\"importedBy\":[]"));
+        assert!(json.contains("\"primaryLanguage\":\"Rust\""));
     }
 }
