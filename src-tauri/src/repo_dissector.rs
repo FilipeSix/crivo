@@ -586,11 +586,17 @@ fn detect_stack_and_meta(
                 for line in content.lines() {
                     let t = line.trim();
                     if let Some(rest) = t.strip_prefix("description") {
+                        if !rest.starts_with(|c: char| c.is_ascii_whitespace() || c == '=') {
+                            continue;
+                        }
                         if let Some((_, val)) = rest.split_once('=') {
-                            let clean = val.trim().trim_matches('"').trim();
-                            if !clean.is_empty() {
-                                description = Some(clean.to_string());
-                                break;
+                            let val_trimmed = val.trim();
+                            if val_trimmed.starts_with('"') && val_trimmed.ends_with('"') && val_trimmed.len() >= 2 {
+                                let clean = val_trimmed[1..val_trimmed.len() - 1].trim();
+                                if !clean.is_empty() {
+                                    description = Some(clean.to_string());
+                                    break;
+                                }
                             }
                         }
                     }
@@ -798,7 +804,9 @@ pub(crate) fn analyze_collected_files(
     }
 
     let total_loc: usize = loc_by_path.values().sum();
-    let is_partial_analysis = collected.len() < tree_files.len();
+    let non_test_tree_count = tree_files.iter().filter(|f| !f.is_test).count();
+    let non_test_analyzed_count = collected.iter().filter(|f| !f.is_test).count();
+    let is_partial_analysis = non_test_analyzed_count < non_test_tree_count;
 
     // Build module summaries across the FULL tree (accurate macro file_count),
     // with `loc: Option<usize>` set only when at least one file in that module was analyzed.
@@ -1008,7 +1016,7 @@ pub(crate) fn analyze_collected_files(
     })
 }
 
-pub fn dissect_local_directory(root: &Path) -> Result<RepoDissection, String> {
+pub fn dissect_local_directory_with_root(root: &Path) -> Result<(RepoDissection, PathBuf), String> {
     let started = Instant::now();
     if !root.exists() {
         return Err("Pasta não encontrada. Verifique o caminho informado.".into());
@@ -1134,7 +1142,7 @@ pub fn dissect_local_directory(root: &Path) -> Result<RepoDissection, String> {
         raw_label
     };
 
-    analyze_collected_files(
+    let dissection = analyze_collected_files(
         name,
         RepoSourceKind::Local,
         display_label,
@@ -1144,7 +1152,13 @@ pub fn dissect_local_directory(root: &Path) -> Result<RepoDissection, String> {
         &manifests,
         warnings,
         started,
-    )
+    )?;
+
+    Ok((dissection, canon_root))
+}
+
+pub fn dissect_local_directory(root: &Path) -> Result<RepoDissection, String> {
+    dissect_local_directory_with_root(root).map(|(d, _)| d)
 }
 
 pub fn build_repo_ai_prompt(dissection: &RepoDissection) -> AiPromptBundle {
@@ -1178,6 +1192,8 @@ pub fn build_repo_ai_prompt(dissection: &RepoDissection) -> AiPromptBundle {
     }
 
     out.push_str("\n--- ORDEM DE LEITURA SUGERIDA ---\n");
+    let mut included_steps = 0usize;
+    let mut hit_budget = false;
     for step in &dissection.reading_order {
         let syms = if step.key_symbols.is_empty() {
             String::new()
@@ -1202,20 +1218,22 @@ pub fn build_repo_ai_prompt(dissection: &RepoDissection) -> AiPromptBundle {
             step.why_read
         );
         if out.chars().count() + line.chars().count() > MAX_AI_PROMPT_CHARS {
+            hit_budget = true;
             break;
         }
         out.push_str(&line);
+        included_steps += 1;
     }
 
-    let truncated = out.chars().count() >= MAX_AI_PROMPT_CHARS;
-    if truncated {
+    let truncated = hit_budget || out.chars().count() > MAX_AI_PROMPT_CHARS;
+    if out.chars().count() > MAX_AI_PROMPT_CHARS {
         out = out.chars().take(MAX_AI_PROMPT_CHARS).collect();
     }
     let char_count = out.chars().count();
     AiPromptBundle {
         prompt: out,
         char_count,
-        item_count: dissection.reading_order.len(),
+        item_count: included_steps,
         truncated,
     }
 }
@@ -1230,7 +1248,7 @@ fn is_valid_github_ident(s: &str) -> bool {
 }
 
 pub fn parse_github_repo_target(raw: &str) -> Result<Option<GithubRepoTarget>, String> {
-    let trimmed = raw.trim();
+    let trimmed = raw.trim().trim_matches('"').trim();
     if trimmed.is_empty() {
         return Err("Informe o caminho de uma pasta local ou a URL de um repositório no GitHub.".into());
     }
@@ -1495,13 +1513,11 @@ pub async fn dissect_github_repo(
             size,
         });
         if let Some(lang) = detect_language(path) {
-            if tree_files.len() < MAX_SCANNED_FILES {
-                tree_files.push(TreeFileMeta {
-                    path: path.to_string(),
-                    language: lang,
-                    is_test: is_test_path(path),
-                });
-            }
+            tree_files.push(TreeFileMeta {
+                path: path.to_string(),
+                language: lang,
+                is_test: is_test_path(path),
+            });
         }
     }
 
@@ -1578,11 +1594,12 @@ pub async fn dissect_github_repo(
         }
     }
 
-    if collected.len() < tree_files.len() {
+    let non_test_tree_count = tree_files.iter().filter(|f| !f.is_test).count();
+    let non_test_analyzed_count = collected.iter().filter(|f| !f.is_test).count();
+    if non_test_analyzed_count < non_test_tree_count {
         warnings.push(format!(
-            "Repositório grande: analisados os {} arquivos centrais de {} arquivos-fonte.",
-            collected.len(),
-            tree_files.len()
+            "Repositório grande: analisados os {} arquivos centrais de {} arquivos-fonte (fora testes).",
+            non_test_analyzed_count, non_test_tree_count
         ));
     }
 
@@ -1802,5 +1819,28 @@ mod tests {
         let unfetched = res.modules.iter().find(|m| m.path == "crates/unfetched").unwrap();
         assert_eq!(unfetched.file_count, 1);
         assert_eq!(unfetched.loc, None);
+
+        // A small GitHub repo whose ONLY unfetched files are tests must NOT be marked partial
+        let small_tree = vec![
+            TreeFileMeta { path: "src/main.rs".into(), language: "Rust", is_test: false },
+            TreeFileMeta { path: "tests/e2e_test.rs".into(), language: "Rust", is_test: true },
+        ];
+        let small_res = analyze_collected_files(
+            "small-gh".into(),
+            crate::models::RepoSourceKind::Github,
+            "github.com/o/small-gh".into(),
+            None,
+            &small_tree,
+            &collected,
+            &HashMap::from([(
+                "Cargo.toml".into(),
+                "[package]\nname = \"small\"\ndescription.workspace = true\n".into(),
+            )]),
+            vec![],
+            Instant::now(),
+        )
+        .unwrap();
+        assert!(!small_res.is_partial_analysis);
+        assert_eq!(small_res.description, None);
     }
 }

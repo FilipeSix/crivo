@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -43,6 +43,7 @@ pub struct AppState {
     pub watch_lock: AsyncMutex<()>,
     pub default_export_dir: PathBuf,
     pub last_dissected_root: std::sync::Mutex<Option<PathBuf>>,
+    pub dissect_seq: AtomicU64,
 }
 
 const MAX_AUTO_DUE_WATCHES: usize = 5;
@@ -1287,33 +1288,51 @@ pub fn validate_repo_reveal_target(
     Ok(canon_target)
 }
 
+fn update_last_dissected_root_if_latest(
+    seq_counter: &AtomicU64,
+    slot: &std::sync::Mutex<Option<PathBuf>>,
+    my_seq: u64,
+    next_root: Option<PathBuf>,
+) {
+    if let Ok(mut guard) = slot.lock() {
+        if seq_counter.load(Ordering::SeqCst) == my_seq {
+            *guard = next_root;
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn dissect_repository(
     state: State<'_, AppState>,
     target: String,
 ) -> Result<RepoDissection, String> {
+    let my_seq = state.dissect_seq.fetch_add(1, Ordering::SeqCst) + 1;
+
     if let Some(gh) = repo_dissector::parse_github_repo_target(&target)? {
         let res = repo_dissector::dissect_github_repo(&state.client, &gh).await?;
-        if let Ok(mut guard) = state.last_dissected_root.lock() {
-            *guard = None;
-        }
+        update_last_dissected_root_if_latest(
+            &state.dissect_seq,
+            &state.last_dissected_root,
+            my_seq,
+            None,
+        );
         return Ok(res);
     }
 
     let clean_path = target.trim().trim_matches('"').to_string();
-    let path_buf = PathBuf::from(&clean_path);
-    let path_for_walk = path_buf.clone();
-    let res = tokio::task::spawn_blocking(move || {
-        repo_dissector::dissect_local_directory(&path_for_walk)
+    let path_for_walk = PathBuf::from(&clean_path);
+    let (res, canon_root) = tokio::task::spawn_blocking(move || {
+        repo_dissector::dissect_local_directory_with_root(&path_for_walk)
     })
     .await
     .map_err(|e| format!("Falha interna ao analisar pasta: {}", e))??;
 
-    if let Ok(canon) = std::fs::canonicalize(&path_buf) {
-        if let Ok(mut guard) = state.last_dissected_root.lock() {
-            *guard = Some(canon);
-        }
-    }
+    update_last_dissected_root_if_latest(
+        &state.dissect_seq,
+        &state.last_dissected_root,
+        my_seq,
+        Some(canon_root),
+    );
 
     Ok(res)
 }
@@ -1854,5 +1873,22 @@ mod tests {
         assert!(validate_repo_reveal_target(&base, "src").is_err());
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn stale_dissect_completion_does_not_overwrite_newer_last_dissected_root() {
+        let seq = AtomicU64::new(0);
+        let slot = std::sync::Mutex::new(None);
+
+        let req1 = seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let req2 = seq.fetch_add(1, Ordering::SeqCst) + 1;
+
+        // req2 finishes first (e.g. GitHub repo -> None, or newer local repo)
+        update_last_dissected_root_if_latest(&seq, &slot, req2, Some(PathBuf::from("D:\\newer")));
+        assert_eq!(slot.lock().unwrap().as_deref(), Some(Path::new("D:\\newer")));
+
+        // req1 finishes late — must NOT overwrite req2's root
+        update_last_dissected_root_if_latest(&seq, &slot, req1, Some(PathBuf::from("D:\\stale")));
+        assert_eq!(slot.lock().unwrap().as_deref(), Some(Path::new("D:\\newer")));
     }
 }

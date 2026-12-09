@@ -52,6 +52,7 @@ pub fn run() {
                 watch_lock: tokio::sync::Mutex::new(()),
                 default_export_dir,
                 last_dissected_root: std::sync::Mutex::new(None),
+                dissect_seq: std::sync::atomic::AtomicU64::new(0),
             });
             Ok(())
         })
