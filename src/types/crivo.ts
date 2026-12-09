@@ -277,3 +277,48 @@ export interface ExportMarkdownResult {
   collectionsExported: number;
   style: ExportStyle;
 }
+
+export type RepoSourceKind = "local" | "github";
+export type ReadingPhase = "entry" | "data" | "core" | "feature";
+
+export interface RepoModuleSummary {
+  path: string;
+  fileCount: number;
+  loc: number | null;
+  primaryLanguage: string;
+}
+
+export interface RepoReadingStep {
+  order: number;
+  phase: ReadingPhase;
+  phaseLabel: string;
+  path: string;
+  language: string;
+  loc: number;
+  inDegree: number;
+  outDegree: number;
+  importanceScore: number;
+  keySymbols: string[];
+  imports: string[];
+  importedBy: string[];
+  whyRead: string;
+  previewLines: string;
+  sourceUrl: string | null;
+}
+
+export interface RepoDissection {
+  name: string;
+  sourceKind: RepoSourceKind;
+  sourceLabel: string;
+  description: string | null;
+  stack: string[];
+  totalSourceFiles: number;
+  analyzedFiles: number;
+  testFilesCount: number;
+  totalLoc: number;
+  isPartialAnalysis: boolean;
+  modules: RepoModuleSummary[];
+  readingOrder: RepoReadingStep[];
+  warnings: string[];
+  elapsedMs: number;
+}

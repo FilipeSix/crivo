@@ -4,6 +4,7 @@ import {
   Compass,
   Radio,
   SlidersHorizontal,
+  Wrench,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type {
@@ -16,7 +17,7 @@ import type {
 import { AsciiBar } from "./AsciiBar";
 import { HarpySidebarIcon } from "./HarpyIcons";
 
-export type ActiveView = "radar" | "estante" | "vigias" | "guia";
+export type ActiveView = "radar" | "estante" | "vigias" | "guia" | "oficina";
 
 interface SidebarProps {
   activeView: ActiveView;
@@ -79,7 +80,9 @@ export function Sidebar({
         ? 40
         : activeView === "vigias"
           ? 80
-          : 120;
+          : activeView === "guia"
+            ? 120
+            : 160;
   const doneCount = shelfItems.filter((i) => i.status === "done").length;
   const studyingCount = shelfItems.filter((i) => i.status === "studying").length;
   const toStudyCount = Math.max(0, shelfItems.length - doneCount - studyingCount);
@@ -252,6 +255,30 @@ export function Sidebar({
                 <span>Guia</span>
               </span>
               <kbd className="keycap">4</kbd>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSelectView("oficina")}
+              className={`w-full h-9 flex items-center justify-between px-2.5 rounded-[8px] text-left text-[14px] transition-colors cursor-pointer ${
+                activeView === "oficina"
+                  ? "bg-[var(--bg-raised)] text-[var(--fg)] font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                  : "text-[var(--dim)] hover:bg-[rgba(242,239,233,0.04)] hover:text-[var(--fg)]"
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Wrench
+                  size={16}
+                  strokeWidth={1.5}
+                  className={
+                    activeView === "oficina"
+                      ? "text-[var(--accent)]"
+                      : "text-[var(--muted)]"
+                  }
+                />
+                <span>Oficina</span>
+              </span>
+              <kbd className="keycap">5</kbd>
             </button>
           </nav>
         </div>

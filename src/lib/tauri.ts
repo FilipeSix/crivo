@@ -18,6 +18,7 @@ import type {
   LanguageFilter,
   MaterialCard,
   RadarWatch,
+  RepoDissection,
   SaveAppSettingsRequest,
   SearchRequest,
   SearchResponse,
@@ -167,6 +168,26 @@ export async function openExportFolder(
   path: string | null = null
 ): Promise<void> {
   return invoke<void>("open_export_folder", { path });
+}
+
+export async function dissectRepository(target: string): Promise<RepoDissection> {
+  return invoke<RepoDissection>("dissect_repository", { target });
+}
+
+export async function revealRepoFile(relativePath: string): Promise<void> {
+  return invoke<void>("reveal_repo_file", { relativePath });
+}
+
+export async function buildRepoAiPrompt(
+  dissection: RepoDissection
+): Promise<AiPromptBundle> {
+  return invoke<AiPromptBundle>("build_repo_ai_prompt", { dissection });
+}
+
+export async function explainRepoWithAi(
+  dissection: RepoDissection
+): Promise<AiAnalysisResult> {
+  return invoke<AiAnalysisResult>("explain_repo_with_ai", { dissection });
 }
 
 export async function listWatches(): Promise<RadarWatch[]> {
