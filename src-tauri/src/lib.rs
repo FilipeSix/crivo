@@ -51,6 +51,7 @@ pub fn run() {
                 ai_client,
                 watch_lock: tokio::sync::Mutex::new(()),
                 default_export_dir,
+                last_dissected_root: std::sync::Mutex::new(None),
             });
             Ok(())
         })
@@ -73,6 +74,10 @@ pub fn run() {
             commands::build_study_trail,
             commands::export_shelf_markdown,
             commands::open_export_folder,
+            commands::dissect_repository,
+            commands::reveal_repo_file,
+            commands::build_repo_ai_prompt,
+            commands::explain_repo_with_ai,
             commands::list_watches,
             commands::create_watch,
             commands::update_watch,

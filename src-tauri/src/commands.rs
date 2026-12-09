@@ -19,11 +19,12 @@ use crate::models::{
     AiAnalysisMode, AiAnalysisResult, AiConnectionTestResult, AiPromptBundle, AiProvider,
     AppSettingsView, BatchInspectRequest, BatchInspectResponse, CollectionSummary,
     CreateWatchRequest, DifficultyLevel, DiscardedMaterial, ExportMarkdownResult, FindingStatus,
-    InspectedContent, LanguageFilter, MaterialCard, RadarWatch, RawCandidate,
+    InspectedContent, LanguageFilter, MaterialCard, RadarWatch, RawCandidate, RepoDissection,
     SaveAppSettingsRequest, SearchRequest, SearchResponse, ShelfItem, ShelfStatus, StudyTrail,
     TelemetryEvent, TelemetryStatus, UpdateWatchRequest, WatchFinding, WatchRunResult,
 };
 use crate::query::{build_study_search_query, parse_user_query};
+use crate::repo_dissector;
 use crate::scoring::{
     diversify_ranked_cards, score_batch_url, score_candidate_with_context, score_direct_url,
     ScoreOutcome, SearchScoringContext,
@@ -41,6 +42,7 @@ pub struct AppState {
     pub ai_client: reqwest::Client,
     pub watch_lock: AsyncMutex<()>,
     pub default_export_dir: PathBuf,
+    pub last_dissected_root: std::sync::Mutex<Option<PathBuf>>,
 }
 
 const MAX_AUTO_DUE_WATCHES: usize = 5;
@@ -1237,6 +1239,159 @@ pub fn open_export_folder(
         .map_err(|e| format!("Não foi possível abrir a pasta de exportação: {}", e))
 }
 
+fn strip_windows_verbatim_prefix(path: &Path) -> String {
+    let raw = path.to_string_lossy().to_string();
+    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{}", unc)
+    } else if let Some(local) = raw.strip_prefix(r"\\?\") {
+        local.to_string()
+    } else {
+        raw
+    }
+}
+
+pub fn validate_repo_reveal_target(
+    root: &Path,
+    relative_path: &str,
+) -> Result<PathBuf, String> {
+    use std::path::Component;
+
+    let trimmed = relative_path.trim();
+    if trimmed.is_empty() {
+        return Err("Caminho relativo do arquivo vazio.".into());
+    }
+
+    let rel = Path::new(trimmed);
+    if rel.is_absolute() || trimmed.starts_with('/') || trimmed.starts_with('\\') {
+        return Err("Apenas caminhos relativos dentro do repositório dissecado são permitidos.".into());
+    }
+    for comp in rel.components() {
+        if matches!(comp, Component::ParentDir | Component::RootDir | Component::Prefix(_)) {
+            return Err("Caminho inválido fora do repositório dissecado.".into());
+        }
+    }
+
+    let canon_root = std::fs::canonicalize(root)
+        .map_err(|_| "Pasta raiz do repositório não está mais acessível.".to_string())?;
+    let candidate = canon_root.join(rel);
+    let canon_target = std::fs::canonicalize(&candidate)
+        .map_err(|_| "Arquivo não encontrado no repositório dissecado.".to_string())?;
+
+    if !canon_target.is_file() {
+        return Err("O caminho solicitado não aponta para um arquivo.".into());
+    }
+    if !canon_target.starts_with(&canon_root) {
+        return Err("Acesso bloqueado: arquivo fora do repositório dissecado.".into());
+    }
+
+    Ok(canon_target)
+}
+
+#[tauri::command]
+pub async fn dissect_repository(
+    state: State<'_, AppState>,
+    target: String,
+) -> Result<RepoDissection, String> {
+    if let Some(gh) = repo_dissector::parse_github_repo_target(&target)? {
+        let res = repo_dissector::dissect_github_repo(&state.client, &gh).await?;
+        if let Ok(mut guard) = state.last_dissected_root.lock() {
+            *guard = None;
+        }
+        return Ok(res);
+    }
+
+    let clean_path = target.trim().trim_matches('"').to_string();
+    let path_buf = PathBuf::from(&clean_path);
+    let path_for_walk = path_buf.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        repo_dissector::dissect_local_directory(&path_for_walk)
+    })
+    .await
+    .map_err(|e| format!("Falha interna ao analisar pasta: {}", e))??;
+
+    if let Ok(canon) = std::fs::canonicalize(&path_buf) {
+        if let Ok(mut guard) = state.last_dissected_root.lock() {
+            *guard = Some(canon);
+        }
+    }
+
+    Ok(res)
+}
+
+#[tauri::command]
+pub fn reveal_repo_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    relative_path: String,
+) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let root = state
+        .last_dissected_root
+        .lock()
+        .map_err(|_| "Estado interno bloqueado.".to_string())?
+        .clone()
+        .ok_or_else(|| "Nenhum repositório local ativo para revelar o arquivo.".to_string())?;
+
+    let target = validate_repo_reveal_target(&root, &relative_path)?;
+    let display = strip_windows_verbatim_prefix(&target);
+    app.opener()
+        .reveal_item_in_dir(display)
+        .map_err(|e| format!("Não foi possível mostrar o arquivo na pasta: {}", e))
+}
+
+#[tauri::command]
+pub fn build_repo_ai_prompt(dissection: RepoDissection) -> Result<AiPromptBundle, String> {
+    if dissection.reading_order.is_empty() {
+        return Err("Disseque um repositório antes de gerar o mapa para IA.".into());
+    }
+    Ok(repo_dissector::build_repo_ai_prompt(&dissection))
+}
+
+#[tauri::command]
+pub async fn explain_repo_with_ai(
+    state: State<'_, AppState>,
+    dissection: RepoDissection,
+) -> Result<AiAnalysisResult, String> {
+    if dissection.reading_order.is_empty() {
+        return Err("Disseque um repositório antes de pedir explicação à IA.".into());
+    }
+    let settings = state
+        .db
+        .get_app_settings(&state.default_export_dir)
+        .map_err(|e| e.to_string())?;
+    if settings.ai_provider == AiProvider::None {
+        return Err(
+            "Configure um provedor de IA nas Configurações antes de analisar diretamente.".into(),
+        );
+    }
+    let api_key = state
+        .db
+        .resolve_ai_api_key(settings.ai_provider, &settings.ai_base_url)
+        .map_err(|e| e.to_string())?;
+
+    let bundle = repo_dissector::build_repo_ai_prompt(&dissection);
+    let start = Instant::now();
+    let content = ai_client::run_completion(
+        &state.ai_client,
+        settings.ai_provider,
+        &settings.ai_base_url,
+        &settings.ai_model,
+        api_key.as_deref(),
+        &bundle.prompt,
+    )
+    .await?;
+    let elapsed_ms = start.elapsed().as_millis() as u64;
+
+    Ok(AiAnalysisResult {
+        content,
+        mode: AiAnalysisMode::Summary,
+        provider: settings.ai_provider,
+        model: settings.ai_model,
+        elapsed_ms,
+        saved_to_shelf: false,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1677,6 +1832,26 @@ mod tests {
         assert!(validate_export_open_target(&base, Some(&outside_str)).is_err());
 
         assert!(validate_export_open_target(&base, Some(r"C:\Windows\System32")).is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn repo_reveal_target_allows_child_file_and_rejects_traversal_absolute_and_dir() {
+        let base = std::env::temp_dir().join(format!("crivo-reveal-guard-{}", uuid::Uuid::new_v4()));
+        let src_dir = base.join("src");
+        let main_file = src_dir.join("main.rs");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::write(&main_file, "fn main() {}\n").unwrap();
+
+        let ok = validate_repo_reveal_target(&base, "src/main.rs").unwrap();
+        assert_eq!(ok, std::fs::canonicalize(&main_file).unwrap());
+
+        assert!(validate_repo_reveal_target(&base, "").is_err());
+        assert!(validate_repo_reveal_target(&base, "../secret.txt").is_err());
+        assert!(validate_repo_reveal_target(&base, "src/../../secret.txt").is_err());
+        assert!(validate_repo_reveal_target(&base, r"C:\Windows\System32\cmd.exe").is_err());
+        assert!(validate_repo_reveal_target(&base, "src").is_err());
 
         let _ = std::fs::remove_dir_all(&base);
     }
