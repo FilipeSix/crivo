@@ -1,9 +1,28 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import App from "../App";
 import { OficinaView } from "../components/OficinaView";
 import { Sidebar } from "../components/Sidebar";
 import type { RepoDissection } from "../types/crivo";
+
+const invokeMock = vi.fn();
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => invokeMock(...args),
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn().mockResolvedValue(() => {}),
+}));
+
+vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({
+  writeText: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("@tauri-apps/plugin-opener", () => ({
+  openUrl: vi.fn().mockResolvedValue(undefined),
+}));
 
 function makeDissection(overrides: Partial<RepoDissection> = {}): RepoDissection {
   return {
@@ -223,5 +242,79 @@ describe("OficinaView — Dissecador de Repositórios", () => {
     expect(onOpenExternal).toHaveBeenCalledWith(
       "https://github.com/BurntSushi/ripgrep/blob/master/crates/core/main.rs"
     );
+  });
+});
+
+describe("App Oficina Repo Dissector integration", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    const sample = makeDissection();
+    invokeMock.mockImplementation((cmd: string) => {
+      switch (cmd) {
+        case "get_app_settings":
+          return Promise.resolve({
+            aiProvider: "none",
+            aiBaseUrl: "",
+            aiModel: "",
+            hasApiKey: false,
+            apiKeyMask: null,
+            exportDir: "C:\\Crivo-Notas",
+            exportStyle: "obsidian",
+          });
+        case "dissect_repository":
+          return Promise.resolve(sample);
+        case "reveal_repo_file":
+          return Promise.resolve(undefined);
+        case "build_repo_ai_prompt":
+          return Promise.resolve({
+            prompt: "Mapa estrutural",
+            charCount: 15,
+            itemCount: 2,
+            truncated: false,
+          });
+        default:
+          return Promise.resolve([]);
+      }
+    });
+  });
+
+  it("opens Oficina via shortcut 5 (ignored while typing), dissects local folder, reveals file, and copies AI map", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    // Typing '5' inside Radar search bar must NOT switch to Oficina
+    const searchInput = screen.getByPlaceholderText(/o que você quer aprender/i);
+    await user.click(searchInput);
+    await user.type(searchInput, "5");
+    expect(screen.queryByText(/oficina local/i)).not.toBeInTheDocument();
+
+    searchInput.blur();
+    fireEvent.keyDown(window, { key: "5" });
+    expect(await screen.findByText(/oficina local/i)).toBeInTheDocument();
+
+    const targetInput = screen.getByPlaceholderText(/caminho de uma pasta local/i);
+    await user.type(targetInput, "D:\\Projetos\\demo-engine");
+    await user.click(screen.getByRole("button", { name: /^dissecar$/i }));
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("dissect_repository", {
+        target: "D:\\Projetos\\demo-engine",
+      });
+    });
+
+    expect(await screen.findByText("demo-engine")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /mostrar na pasta/i }));
+    expect(invokeMock).toHaveBeenCalledWith("reveal_repo_file", {
+      relativePath: "src/main.rs",
+    });
+
+    await user.click(screen.getByRole("button", { name: /copiar mapa p\/ ia/i }));
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith(
+        "build_repo_ai_prompt",
+        expect.anything()
+      );
+    });
   });
 });

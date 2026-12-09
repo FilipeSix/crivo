@@ -4,6 +4,7 @@ import { BootSplash } from "./components/BootSplash";
 import { DetailDrawer } from "./components/DetailDrawer";
 import { EstanteView } from "./components/EstanteView";
 import { GuiaView } from "./components/GuiaView";
+import { OficinaView } from "./components/OficinaView";
 import { OnboardingModal } from "./components/OnboardingModal";
 import { RadarView } from "./components/RadarView";
 import { SettingsModal } from "./components/SettingsModal";
@@ -17,11 +18,14 @@ import {
 import {
   analyzeWithAi,
   buildAiPrompt,
+  buildRepoAiPrompt,
   buildStudyTrail,
   copyToClipboard,
   createWatch,
   deleteShelfItem,
   deleteWatch,
+  dissectRepository,
+  explainRepoWithAi,
   exportShelfMarkdown,
   getAppSettings,
   inspectBatch,
@@ -34,6 +38,7 @@ import {
   onTelemetry,
   openExportFolder,
   openExternalUrl,
+  revealRepoFile,
   runDueWatches,
   runWatch,
   saveAiVerdict,
@@ -61,6 +66,7 @@ import type {
   LanguageFilter,
   MaterialCard,
   RadarWatch,
+  RepoDissection,
   SaveAppSettingsRequest,
   SearchRequest,
   SearchResponse,
@@ -320,6 +326,8 @@ export default function App() {
         switchView("vigias");
       } else if (e.key === "4") {
         switchView("guia");
+      } else if (e.key === "5") {
+        switchView("oficina");
       }
     }
 
@@ -746,6 +754,40 @@ export default function App() {
     }
   }
 
+  async function handleRevealRepoFile(relativePath: string) {
+    try {
+      await revealRepoFile(relativePath);
+    } catch (err) {
+      showToast(`Erro ao mostrar arquivo: ${String(err)}`);
+    }
+  }
+
+  async function handleCopyRepoPath(text: string) {
+    try {
+      await copyToClipboard(text);
+      showToast("Caminho copiado");
+    } catch (err) {
+      showToast(`Erro ao copiar: ${String(err)}`);
+    }
+  }
+
+  async function handleCopyRepoAiPrompt(
+    dissection: RepoDissection
+  ): Promise<AiPromptBundle> {
+    const bundle = await buildRepoAiPrompt(dissection);
+    await copyToClipboard(bundle.prompt);
+    showToast("Mapa estrutural copiado para a área de transferência");
+    return bundle;
+  }
+
+  async function handleExplainRepoWithAi(
+    dissection: RepoDissection
+  ): Promise<AiAnalysisResult> {
+    const res = await explainRepoWithAi(dissection);
+    showToast("Explicação arquitetural gerada");
+    return res;
+  }
+
   async function handleSaveVerdict(cards: MaterialCard[], verdict: string) {
     try {
       await saveAiVerdict(cards, verdict);
@@ -879,7 +921,7 @@ export default function App() {
               }}
               onOpenExternal={(url) => void openExternalUrl(url)}
             />
-          ) : (
+          ) : renderedView === "guia" ? (
             <GuiaView
               aiConfigured={appSettings.aiProvider !== "none"}
               onStartTour={() => setOnboardingOpen(true)}
@@ -901,6 +943,18 @@ export default function App() {
               }}
               onGoToEstante={() => switchView("estante")}
               onGoToVigias={() => switchView("vigias")}
+              onOpenSettings={() => setSettingsOpen(true)}
+            />
+          ) : (
+            <OficinaView
+              aiConfigured={appSettings.aiProvider !== "none"}
+              drawerOpen={anyOverlayOpen}
+              onDissectRepository={dissectRepository}
+              onRevealRepoFile={handleRevealRepoFile}
+              onOpenExternal={(url) => void openExternalUrl(url)}
+              onCopyText={handleCopyRepoPath}
+              onCopyRepoAiPrompt={handleCopyRepoAiPrompt}
+              onExplainRepoWithAi={handleExplainRepoWithAi}
               onOpenSettings={() => setSettingsOpen(true)}
             />
           )}

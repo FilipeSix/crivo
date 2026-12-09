@@ -47,7 +47,10 @@ const FLOW_STEPS = [
 
 const SHORTCUTS = [
   { keys: ["/"], desc: "Focar barra de busca no Radar" },
-  { keys: ["1", "2", "3", "4"], desc: "Alternar entre Radar, Estante, Vigias e Guia" },
+  {
+    keys: ["1", "2", "3", "4", "5"],
+    desc: "Alternar entre Radar, Estante, Vigias, Guia e Oficina",
+  },
   { keys: ["j", "k"], desc: "Navegar para baixo / cima na lista" },
   { keys: ["Espaço"], desc: "Marcar ou desmarcar item para comparar" },
   { keys: ["s"], desc: "Salvar material selecionado na Estante" },
