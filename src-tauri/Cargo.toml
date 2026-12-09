@@ -1,6 +1,6 @@
 [package]
 name = "crivo"
-version = "0.1.1"
+version = "0.2.0"
 description = "Crivo — Filtro deterministico de materiais de estudo"
 authors = ["Crivo"]
 edition = "2021"
