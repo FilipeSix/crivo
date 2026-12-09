@@ -1,15 +1,21 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-use std::time::Instant;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
+use futures::future::join_all;
 use regex::Regex;
+use tokio::sync::Semaphore;
+use url::Url;
 
 use crate::models::{
     AiPromptBundle, ReadingPhase, RepoDissection, RepoModuleSummary, RepoReadingStep,
     RepoSourceKind,
 };
+
+const GITHUB_USER_AGENT: &str = "crivo-study-radar/0.1";
+const GITHUB_FETCH_CONCURRENCY: usize = 6;
 
 const MAX_SCANNED_FILES: usize = 1_500;
 const MAX_FILE_BYTES: u64 = 256 * 1024;
@@ -18,6 +24,20 @@ const MAX_READING_STEPS: usize = 12;
 const MAX_PREVIEW_LINES: usize = 45;
 const MAX_PREVIEW_CHARS: usize = 2_200;
 const MAX_AI_PROMPT_CHARS: usize = 5_800;
+pub const MAX_GITHUB_FETCH_FILES: usize = 40;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GithubRepoTarget {
+    pub owner: String,
+    pub repo: String,
+    pub branch: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct GithubTreeEntry {
+    pub path: String,
+    pub size: u64,
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct TreeFileMeta {
@@ -1200,6 +1220,385 @@ pub fn build_repo_ai_prompt(dissection: &RepoDissection) -> AiPromptBundle {
     }
 }
 
+fn is_valid_github_ident(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 100
+        && s != "."
+        && s != ".."
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+pub fn parse_github_repo_target(raw: &str) -> Result<Option<GithubRepoTarget>, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Informe o caminho de uma pasta local ou a URL de um repositório no GitHub.".into());
+    }
+
+    let low = trimmed.to_ascii_lowercase();
+    let looks_like_url = trimmed.contains("://")
+        || low.starts_with("github.com/")
+        || low.starts_with("www.github.com/");
+    if !looks_like_url {
+        return Ok(None);
+    }
+
+    let normalized = if trimmed.contains("://") {
+        trimmed.to_string()
+    } else {
+        format!("https://{}", trimmed)
+    };
+
+    let parsed = Url::parse(&normalized)
+        .map_err(|_| "URL inválida. Use o formato https://github.com/dono/repositorio".to_string())?;
+
+    let scheme = parsed.scheme().to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return Err("Apenas URLs públicas https://github.com/dono/repo são suportadas.".into());
+    }
+
+    let host = parsed
+        .host_str()
+        .map(|h| h.to_ascii_lowercase())
+        .unwrap_or_default();
+    if host != "github.com" && host != "www.github.com" {
+        return Err(
+            "Apenas repositórios públicos do GitHub (github.com/dono/repo) ou pastas locais são suportados."
+                .into(),
+        );
+    }
+
+    let segments: Vec<&str> = parsed
+        .path_segments()
+        .map(|it| it.filter(|s| !s.is_empty()).collect())
+        .unwrap_or_default();
+
+    if segments.len() < 2 {
+        return Err("URL do GitHub incompleta. Use https://github.com/dono/repositorio".into());
+    }
+
+    let owner = segments[0].to_string();
+    let repo = segments[1]
+        .strip_suffix(".git")
+        .unwrap_or(segments[1])
+        .to_string();
+    if !is_valid_github_ident(&owner) || !is_valid_github_ident(&repo) {
+        return Err("Nome de dono ou repositório inválido na URL do GitHub.".into());
+    }
+
+    let branch = if segments.len() >= 4 && segments[2] == "tree" {
+        Some(segments[3].to_string())
+    } else {
+        None
+    };
+
+    Ok(Some(GithubRepoTarget {
+        owner,
+        repo,
+        branch,
+    }))
+}
+
+fn path_has_ignored_segment(path: &str) -> bool {
+    let mut parts = path.split('/').peekable();
+    while let Some(seg) = parts.next() {
+        // Ignore directory segments (all except last) or any hidden/vendor directory
+        if parts.peek().is_some() && is_ignored_dir(seg) {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn select_top_github_paths(
+    tree_entries: &[GithubTreeEntry],
+    max_files: usize,
+) -> (Vec<String>, Vec<String>) {
+    let mut manifests: Vec<String> = Vec::new();
+    let mut scored_sources: Vec<(i32, &str)> = Vec::new();
+
+    for entry in tree_entries {
+        if entry.size > MAX_FILE_BYTES || path_has_ignored_segment(&entry.path) {
+            continue;
+        }
+        if is_manifest_path(&entry.path) {
+            if manifests.len() < 6 {
+                manifests.push(entry.path.clone());
+            }
+            continue;
+        }
+        if detect_language(&entry.path).is_none() || is_test_path(&entry.path) {
+            continue;
+        }
+
+        let phase = classify_phase(&entry.path, 0);
+        let mut score: i32 = match phase {
+            ReadingPhase::Entry => 60,
+            ReadingPhase::Data => 44,
+            ReadingPhase::Core => 38,
+            ReadingPhase::Feature => 22,
+        };
+        let low = entry.path.to_ascii_lowercase();
+        if low.starts_with("src/")
+            || low.starts_with("src-tauri/src/")
+            || low.starts_with("lib/")
+            || low.starts_with("app/")
+            || low.starts_with("crates/")
+            || low.starts_with("packages/")
+            || low.starts_with("cmd/")
+            || low.starts_with("pkg/")
+        {
+            score += 15;
+        }
+        let depth = entry.path.matches('/').count();
+        if depth <= 2 {
+            score += 10;
+        } else if depth == 3 {
+            score += 5;
+        }
+        if (400..=40_000).contains(&entry.size) {
+            score += 8;
+        }
+        scored_sources.push((score, entry.path.as_str()));
+    }
+
+    scored_sources.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+    let selected_sources = scored_sources
+        .into_iter()
+        .take(max_files)
+        .map(|(_, p)| p.to_string())
+        .collect();
+
+    (selected_sources, manifests)
+}
+
+fn encode_github_path(path: &str) -> String {
+    path.split('/')
+        .map(|seg| urlencoding::encode(seg).into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+pub async fn dissect_github_repo(
+    client: &reqwest::Client,
+    target: &GithubRepoTarget,
+) -> Result<RepoDissection, String> {
+    let started = Instant::now();
+    let owner_enc = urlencoding::encode(&target.owner);
+    let repo_enc = urlencoding::encode(&target.repo);
+
+    let repo_api = format!("https://api.github.com/repos/{}/{}", owner_enc, repo_enc);
+    let meta_resp = client
+        .get(&repo_api)
+        .header("User-Agent", GITHUB_USER_AGENT)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("Não foi possível conectar ao GitHub: {}", e))?;
+
+    let status = meta_resp.status();
+    if status.as_u16() == 404 {
+        return Err(
+            "Repositório não encontrado ou privado — clone localmente e aponte a pasta para dissecar offline."
+                .into(),
+        );
+    }
+    if status.as_u16() == 403 || status.as_u16() == 429 {
+        return Err(
+            "Limite público da API do GitHub atingido — tente novamente mais tarde ou aponte uma pasta local."
+                .into(),
+        );
+    }
+    if !status.is_success() {
+        return Err(format!("GitHub retornou HTTP {} ao consultar o repositório.", status.as_u16()));
+    }
+
+    let meta_json: serde_json::Value = meta_resp
+        .json()
+        .await
+        .map_err(|e| format!("Resposta inválida da API do GitHub: {}", e))?;
+
+    let default_branch = meta_json
+        .get("default_branch")
+        .and_then(|v| v.as_str())
+        .unwrap_or("main")
+        .to_string();
+    let branch = target.branch.clone().unwrap_or(default_branch);
+    let description = meta_json
+        .get("description")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+
+    let branch_enc = urlencoding::encode(&branch);
+    let tree_api = format!(
+        "https://api.github.com/repos/{}/{}/git/trees/{}?recursive=1",
+        owner_enc, repo_enc, branch_enc
+    );
+    let tree_resp = client
+        .get(&tree_api)
+        .header("User-Agent", GITHUB_USER_AGENT)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("Falha ao baixar árvore de arquivos do GitHub: {}", e))?;
+
+    let tree_status = tree_resp.status();
+    if tree_status.as_u16() == 404 {
+        return Err(format!("Branch \"{}\" não encontrada no repositório.", branch));
+    }
+    if tree_status.as_u16() == 403 || tree_status.as_u16() == 429 {
+        return Err(
+            "Limite público da API do GitHub atingido — tente novamente mais tarde ou aponte uma pasta local."
+                .into(),
+        );
+    }
+    if !tree_status.is_success() {
+        return Err(format!(
+            "GitHub retornou HTTP {} ao listar arquivos.",
+            tree_status.as_u16()
+        ));
+    }
+
+    let tree_json: serde_json::Value = tree_resp
+        .json()
+        .await
+        .map_err(|e| format!("Árvore do GitHub inválida: {}", e))?;
+
+    let mut warnings = Vec::new();
+    if tree_json.get("truncated").and_then(|v| v.as_bool()).unwrap_or(false) {
+        warnings.push("Árvore truncada pelo GitHub devido ao tamanho extremo do repositório.".into());
+    }
+
+    let raw_entries = tree_json
+        .get("tree")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "GitHub não retornou a lista de arquivos do repositório.".to_string())?;
+
+    let mut entries: Vec<GithubTreeEntry> = Vec::new();
+    let mut tree_files: Vec<TreeFileMeta> = Vec::new();
+
+    for item in raw_entries {
+        if item.get("type").and_then(|v| v.as_str()) != Some("blob") {
+            continue;
+        }
+        let Some(path) = item.get("path").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let size = item.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+        if path_has_ignored_segment(path) {
+            continue;
+        }
+        entries.push(GithubTreeEntry {
+            path: path.to_string(),
+            size,
+        });
+        if let Some(lang) = detect_language(path) {
+            if tree_files.len() < MAX_SCANNED_FILES {
+                tree_files.push(TreeFileMeta {
+                    path: path.to_string(),
+                    language: lang,
+                    is_test: is_test_path(path),
+                });
+            }
+        }
+    }
+
+    let (selected_sources, selected_manifests) =
+        select_top_github_paths(&entries, MAX_GITHUB_FETCH_FILES);
+
+    let mut all_fetch_paths: Vec<(String, bool)> = Vec::new();
+    for p in selected_manifests {
+        all_fetch_paths.push((p, true));
+    }
+    for p in selected_sources {
+        all_fetch_paths.push((p, false));
+    }
+
+    let sem = Arc::new(Semaphore::new(GITHUB_FETCH_CONCURRENCY));
+    let tasks = all_fetch_paths.into_iter().map(|(rel_path, is_manifest)| {
+        let sem = sem.clone();
+        let client = client.clone();
+        let raw_url = format!(
+            "https://raw.githubusercontent.com/{}/{}/{}/{}",
+            owner_enc,
+            repo_enc,
+            branch_enc,
+            encode_github_path(&rel_path)
+        );
+        let blob_url = format!(
+            "https://github.com/{}/{}/blob/{}/{}",
+            owner_enc,
+            repo_enc,
+            branch_enc,
+            encode_github_path(&rel_path)
+        );
+        async move {
+            let _permit = sem.acquire_owned().await.ok();
+            let res = tokio::time::timeout(
+                Duration::from_secs(10),
+                client
+                    .get(&raw_url)
+                    .header("User-Agent", GITHUB_USER_AGENT)
+                    .send(),
+            )
+            .await;
+
+            match res {
+                Ok(Ok(resp)) if resp.status().is_success() => {
+                    if let Ok(text) = resp.text().await {
+                        if text.len() as u64 <= MAX_FILE_BYTES {
+                            return Some((rel_path, is_manifest, text, blob_url));
+                        }
+                    }
+                    None
+                }
+                _ => None,
+            }
+        }
+    });
+
+    let fetched = join_all(tasks).await;
+    let mut manifests: HashMap<String, String> = HashMap::new();
+    let mut collected: Vec<CollectedFile> = Vec::new();
+
+    for item in fetched.into_iter().flatten() {
+        let (rel_path, is_manifest, text, blob_url) = item;
+        if is_manifest {
+            manifests.insert(rel_path, text);
+        } else if let Some(lang) = detect_language(&rel_path) {
+            collected.push(CollectedFile {
+                is_test: is_test_path(&rel_path),
+                path: rel_path,
+                language: lang,
+                content: text,
+                source_url: Some(blob_url),
+            });
+        }
+    }
+
+    if collected.len() < tree_files.len() {
+        warnings.push(format!(
+            "Repositório grande: analisados os {} arquivos centrais de {} arquivos-fonte.",
+            collected.len(),
+            tree_files.len()
+        ));
+    }
+
+    analyze_collected_files(
+        target.repo.clone(),
+        RepoSourceKind::Github,
+        format!("github.com/{}/{} ({})", target.owner, target.repo, branch),
+        description,
+        &tree_files,
+        &collected,
+        &manifests,
+        warnings,
+        started,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1323,5 +1722,85 @@ mod tests {
         assert!(bundle.prompt.contains("src/main.rs"));
         assert!(bundle.prompt.contains("fn main"));
         assert!(bundle.char_count < 6_000);
+    }
+
+    #[test]
+    fn parses_valid_github_urls_and_rejects_non_github_urls() {
+        let r1 = parse_github_repo_target("https://github.com/BurntSushi/ripgrep")
+            .unwrap()
+            .unwrap();
+        assert_eq!(r1.owner, "BurntSushi");
+        assert_eq!(r1.repo, "ripgrep");
+        assert_eq!(r1.branch, None);
+
+        let r2 = parse_github_repo_target("https://github.com/tauri-apps/tauri/tree/dev")
+            .unwrap()
+            .unwrap();
+        assert_eq!(r2.owner, "tauri-apps");
+        assert_eq!(r2.repo, "tauri");
+        assert_eq!(r2.branch.as_deref(), Some("dev"));
+
+        let r3 = parse_github_repo_target("github.com/rust-lang/rust.git")
+            .unwrap()
+            .unwrap();
+        assert_eq!(r3.owner, "rust-lang");
+        assert_eq!(r3.repo, "rust");
+
+        assert!(parse_github_repo_target(r"D:\Projetos\meu-app").unwrap().is_none());
+        assert!(parse_github_repo_target("https://gitlab.com/owner/repo").is_err());
+        assert!(parse_github_repo_target("file:///etc/passwd").is_err());
+    }
+
+    #[test]
+    fn github_tree_preselection_prioritizes_manifests_entrypoints_and_sets_partial_analysis() {
+        let mut entries = vec![
+            GithubTreeEntry { path: "Cargo.toml".into(), size: 420 },
+            GithubTreeEntry { path: "src/main.rs".into(), size: 1200 },
+            GithubTreeEntry { path: "src/core.rs".into(), size: 2200 },
+            GithubTreeEntry { path: "tests/integration_test.rs".into(), size: 1800 },
+            GithubTreeEntry { path: "node_modules/foo/index.js".into(), size: 900 },
+        ];
+        for i in 0..55 {
+            entries.push(GithubTreeEntry {
+                path: format!("crates/extra/mod_{:02}.rs", i),
+                size: 1400,
+            });
+        }
+
+        let (selected_sources, selected_manifests) = select_top_github_paths(&entries, 40);
+        assert!(selected_manifests.contains(&"Cargo.toml".to_string()));
+        assert_eq!(selected_sources.len(), 40);
+        assert!(selected_sources.contains(&"src/main.rs".to_string()));
+        assert!(selected_sources.contains(&"src/core.rs".to_string()));
+        assert!(!selected_sources.iter().any(|p| p.contains("tests/") || p.contains("node_modules/")));
+
+        // Verify partial analysis marks is_partial_analysis=true and un-fetched module gets loc=None
+        let tree_files = vec![
+            TreeFileMeta { path: "src/main.rs".into(), language: "Rust", is_test: false },
+            TreeFileMeta { path: "crates/unfetched/a.rs".into(), language: "Rust", is_test: false },
+        ];
+        let collected = vec![CollectedFile {
+            path: "src/main.rs".into(),
+            language: "Rust",
+            is_test: false,
+            content: "pub fn main() {}\n".into(),
+            source_url: Some("https://github.com/o/r/blob/main/src/main.rs".into()),
+        }];
+        let res = analyze_collected_files(
+            "demo".into(),
+            crate::models::RepoSourceKind::Github,
+            "github.com/o/r".into(),
+            None,
+            &tree_files,
+            &collected,
+            &HashMap::new(),
+            vec![],
+            Instant::now(),
+        )
+        .unwrap();
+        assert!(res.is_partial_analysis);
+        let unfetched = res.modules.iter().find(|m| m.path == "crates/unfetched").unwrap();
+        assert_eq!(unfetched.file_count, 1);
+        assert_eq!(unfetched.loc, None);
     }
 }
